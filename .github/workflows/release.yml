@@ -71,6 +71,9 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "sha=sha-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          # LP-62: a fresh value per release busts the cached apt layer so the
+          # image picks up current Debian security fixes (see Dockerfile).
+          echo "debian_refresh=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
           echo "Releasing version '$v' (sha-$(git rev-parse --short HEAD))"
 
       - name: Set up Docker Buildx
@@ -85,6 +88,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ env.IMAGE }}:smoke-test
+          build-args: |
+            DEBIAN_REFRESH_DATE=${{ steps.meta.outputs.debian_refresh }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -147,6 +152,8 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
             ${{ env.IMAGE }}:${{ steps.meta.outputs.sha }}
+          build-args: |
+            DEBIAN_REFRESH_DATE=${{ steps.meta.outputs.debian_refresh }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
