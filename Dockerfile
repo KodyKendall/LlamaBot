@@ -2,9 +2,20 @@ FROM nikolaik/python-nodejs:python3.11-nodejs18
 
 WORKDIR /app
 
+# LP-62: pull current Debian security fixes on every release build. The base tag
+# (python3.11-nodejs18) is frozen at a 2025-04 Debian snapshot, so pulling a
+# fresh base alone never moves it - only `apt-get upgrade` does.
+# The release workflow passes the build date here; a new value invalidates the
+# cached apt layer below, so `apt-get upgrade` really runs instead of replaying a
+# months-old layer from the gha cache. Plain `upgrade` only advances packages that
+# are already installed - it never adds new ones.
+ARG DEBIAN_REFRESH_DATE=unset
+
 # install gh cli, nsenter (for host command execution), and other tools
-RUN rm -rf /var/lib/apt/lists/* && \
-    apt-get update && apt-get install -y curl gnupg ca-certificates ripgrep util-linux && \
+RUN echo "Debian refresh: ${DEBIAN_REFRESH_DATE}" && \
+    rm -rf /var/lib/apt/lists/* && \
+    apt-get update && apt-get -y upgrade && \
+    apt-get install -y curl gnupg ca-certificates ripgrep util-linux && \
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor -o /usr/share/keyrings/githubcli-archive-keyring.gpg && \
     chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null && \
