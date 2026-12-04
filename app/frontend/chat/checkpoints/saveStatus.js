@@ -9,7 +9,21 @@
 
 export const SAVED_TEXT = 'All changes saved';
 export const WORKING_TEXT = 'Saving after Leo finishes…';
-export const NOT_SAVED_TEXT = "Some recent changes aren't in a save point yet";
+// LP-54: nothing has failed, Leo just hasn't saved yet — say what will happen.
+export const NOT_SAVED_TEXT = 'Leo will save your latest changes after this turn.';
+// Only after a save actually failed.
+export const SAVE_FAILED_TEXT = "Your latest changes aren't in a save point yet";
+// LP-54: code vs data, said plainly (a customer read "save" as his records).
+export const HEADER_TEXT = "Leo saves your app's code after each change.";
+export const DATA_BACKUP_TEXT = 'Your data (records, uploads) is backed up separately by LlamaPress.';
+
+/** "Saved. 1 file was skipped because it is set to be ignored." */
+export function skippedNotice(count) {
+  if (!count) return '';
+  return count === 1
+    ? 'Saved. 1 file was skipped because it is set to be ignored.'
+    : `Saved. ${count} files were skipped because they are set to be ignored.`;
+}
 export const DOT_LABEL = 'Changes not yet saved';
 // LP-49: the user turned auto-save off on purpose, so unsaved changes are expected.
 export const AUTOSAVE_OFF_TEXT = 'Auto-save is off';
@@ -34,7 +48,7 @@ export function relativeTime(iso, now = new Date()) {
  *            detail: string, showSaveNow: boolean, showDot: boolean, autosaveOff: boolean}}
  */
 export function describeSaveStatus(status, now = new Date()) {
-  const base = { time: '', detail: '', showSaveNow: false, showDot: false, autosaveOff: false };
+  const base = { time: '', detail: '', showSaveNow: false, showDot: false, autosaveOff: false, skipped: [] };
   if (!status) return { ...base, state: 'unknown', text: 'Checking save status…' };
 
   // Off (LP-49): calm and factual, never the "not saved" dot. Only an explicit
@@ -58,16 +72,31 @@ export function describeSaveStatus(status, now = new Date()) {
   }
   if (status.clean) {
     const ago = relativeTime(status.last_saved_at, now);
-    return { ...base, state: 'saved', text: SAVED_TEXT, time: ago ? ` · ${ago}` : '' };
+    const skipped = Array.isArray(status.last_save_skipped) ? status.last_save_skipped : [];
+    return {
+      ...base, state: 'saved', text: SAVED_TEXT, time: ago ? ` · ${ago}` : '',
+      detail: skippedNotice(skipped.length), skipped,
+    };
   }
   return {
     ...base,
     state: 'not-saved',
-    text: NOT_SAVED_TEXT,
+    text: status.last_save_error ? SAVE_FAILED_TEXT : NOT_SAVED_TEXT,
     detail: status.last_save_error || '',
     showSaveNow: true,
     showDot: true,
   };
+}
+
+// LP-54: a 2-month-old "N discarded file(s) can still be restored" banner was noise
+// that made a customer think something was lost. The backup itself is kept.
+export const DISCARD_BANNER_MAX_AGE_DAYS = 7;
+
+/** Show the green discard banner? Only for an undismissed discard under a week old. */
+export function showDiscardBanner(latest) {
+  if (!latest || !latest.pending) return false;
+  const age = typeof latest.age_days === 'number' ? latest.age_days : 0;
+  return age < DISCARD_BANNER_MAX_AGE_DAYS;
 }
 
 /** "This will undo changes to 4 files since your last save. …" */

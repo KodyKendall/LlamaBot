@@ -416,6 +416,54 @@ class QueuedMessagesMiddleware(AgentMiddleware):
         return self.before_model(state, runtime)
 
 
+def _config_thread_id():
+    try:
+        from langgraph.config import get_config
+
+        return (get_config().get("configurable") or {}).get("thread_id")
+    except Exception:  # noqa: BLE001 - outside a graph run
+        return None
+
+
+class StepStatusMiddleware(AgentMiddleware):
+    """Tells the chat what Leo is doing right now and since when (LP-58).
+
+    One step per model call (spanning its retries and fallback) and per tool
+    call. Feeds the status pill, lets Stop find the running tool, and reports a
+    stalled step to the mothership when it ends (app/lib/chat_stall.py).
+    Observational: the handler's result and exceptions pass through untouched.
+    """
+
+    async def _run(self, kind, name, call):
+        from app.lib import chat_stall
+
+        thread_id = _config_thread_id()
+        step = chat_stall.begin_step(thread_id, kind, name)
+        if step is not None:
+            await anotify(chat_stall.status_frame(step))
+        try:
+            return await call()
+        finally:
+            if step is not None:
+                chat_stall.end_step(step)
+                await anotify(chat_stall.status_frame(None, thread_id=step.thread_id))
+
+    async def awrap_model_call(self, request, handler):
+        name = (getattr(request, "state", None) or {}).get("llm_model") or "model"
+        return await self._run("model", name, lambda: handler(request))
+
+    async def awrap_tool_call(self, request, handler):
+        name = (getattr(request, "tool_call", None) or {}).get("name") or "tool"
+        return await self._run("tool", name, lambda: handler(request))
+
+    # Sync runs (cron, headless) have no chat to show a pill in.
+    def wrap_model_call(self, request, handler):
+        return handler(request)
+
+    def wrap_tool_call(self, request, handler):
+        return handler(request)
+
+
 class WriterGateMiddleware(AgentMiddleware):
     """Hold the main agent's file edits while a background coding task runs.
 
@@ -500,6 +548,15 @@ def build_leonardo_agent(*, middleware=None, **kwargs):
         mw.insert(1, RefreshSkillCatalogMiddleware())
     if not any(isinstance(m, BrandContextMiddleware) for m in mw):
         mw.insert(2, BrandContextMiddleware())
+    if not any(isinstance(m, StepStatusMiddleware) for m in mw):
+        # Right after the platform middleware inserted above and before the
+        # agent's own (DynamicModelMiddleware): outside the resilience ladder,
+        # so one step spans its retries and the watchdog's mark lands on it.
+        lead = (RepairOrphanedToolCallsMiddleware, RefreshSkillCatalogMiddleware, BrandContextMiddleware)
+        at = 0
+        while at < len(mw) and isinstance(mw[at], lead):
+            at += 1
+        mw.insert(at, StepStatusMiddleware())
     if not any(isinstance(m, QueuedMessagesMiddleware) for m in mw):
         mw.append(QueuedMessagesMiddleware())
     if not any(isinstance(m, WriterGateMiddleware) for m in mw):

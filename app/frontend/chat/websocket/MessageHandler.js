@@ -157,6 +157,11 @@ export class MessageHandler {
       window.chatApp?.handleBackgroundTask?.(data);
       return;
     }
+    // LP-58 step status pill — per thread, like background tasks above.
+    if (data.type === 'step_status' || data.type === 'step_busy' || data.type === 'step_stopping') {
+      window.chatApp?.handleStepFrame?.(data);
+      return;
+    }
 
     // A run frame for a thread the user isn't viewing: its cursor was advanced
     // above (so reconnect/replay stays correct), but it must NOT render into the
@@ -1534,6 +1539,7 @@ export class MessageHandler {
       // LP-21: a turn that finished cleanly without a model swap means the
       // picked model is answering again, so the sticky swap banner can go.
       if (data.type === 'end') window.chatApp?.clearModelNoticeIfRecovered();
+      window.chatApp?.stepStatusPill?.clearThread(data.thread_id);
       // Remove beginner mode overlay when agent finishes
       this.iframeManager.removeStreamingOverlay();
 

@@ -60,6 +60,7 @@ from app.agents.leonardo.project_context import (
 
 from app.services.brand_service import load_brand, save_brand, render_brand_md
 
+from app.agents.leonardo import tool_guard
 from app.agents.leonardo.memory import (
     write_memory_file,
     list_all_memories,
@@ -85,6 +86,7 @@ import re
 import difflib
 import shlex
 import threading
+import uuid
 
 logger = logging.getLogger(__name__)
 
@@ -1479,13 +1481,120 @@ def get_rails_container_name():
 # Initialize container name at module load (used by capture_rails_logs)
 RAILS_CONT = get_rails_container_name()
 
-def rails_api_sh(snippet: str, workdir: str = WORKDIR, timeout_seconds: int = 60) -> str:
+#: First words of rails_api_sh's result when the command did not finish. bash_command
+#: keys its LP-58 handling on these, so they are constants, not prose.
+TIMED_OUT_PREFIX = "Command timed out"
+STOPPED_PREFIX = "Stopped by the user"
+
+#: How long a stopped command gets to exit on SIGTERM before SIGKILL (LP-58 Fix B).
+STOP_GRACE_SECONDS = 5
+
+
+def _docker_exec_payload(container_name: str, cmd: list, workdir: str = WORKDIR, env=None) -> dict:
+    return {
+        "AttachStdout": True,
+        "AttachStderr": True,
+        "Tty": True,
+        "Cmd": cmd,
+        "WorkingDir": workdir,
+        # uid 1000 while the Rails server runs as root — which is also what
+        # makes /proc/1/environ unreadable from here, so the scrub
+        # can't be sidestepped by reading the server's environment.
+        "User": "1000:1000",
+        "Env": env or [],
+    }
+
+
+def _create_exec(container_name: str, payload: dict):
+    """Returns ``(exec_id, None)`` or ``(None, error_text)``."""
+    create_cmd = [
+        "curl", "--silent", "--show-error", "--fail-with-body",
+        "--unix-socket", "/var/run/docker.sock",
+        "-H", "Content-Type: application/json",
+        "--data-binary", json.dumps(payload),
+        f"http://localhost/containers/{container_name}/exec"
+    ]
+    create_result = subprocess.run(create_cmd, capture_output=True, text=True, timeout=30)
+    if create_result.returncode != 0:
+        return None, f"CREATE-EXEC ERROR: {create_result.stderr or create_result.stdout}"
+    try:
+        exec_id = json.loads(create_result.stdout)["Id"]
+    except (KeyError, json.JSONDecodeError):
+        return None, f"BAD CREATE RESPONSE: {create_result.stdout}"
+    # Validate exec ID format (64 character hex string)
+    if not re.match(r'^[0-9a-f]{64}$', exec_id):
+        return None, f"No exec Id parsed; aborting. Got: {exec_id}"
+    return exec_id, None
+
+
+def _start_exec_cmd(exec_id: str) -> list:
+    return [
+        "curl", "-N", "--silent", "--show-error", "--fail-with-body",
+        "--unix-socket", "/var/run/docker.sock",
+        "-H", "Content-Type: application/json",
+        "-d", '{"Detach":false,"Tty":true}',
+        f"http://localhost/exec/{exec_id}/start"
+    ]
+
+
+def rails_exec_quick(script: str, timeout_seconds: int = 30) -> str:
+    """Run a short helper script in the Rails container (no env passthrough).
+
+    For our own plumbing — the memory probe, the stop signal — never for a
+    command the model wrote: those go through rails_api_sh and its env scrub.
+    """
+    try:
+        container_name = get_rails_container_name()
+        exec_id, error = _create_exec(
+            container_name, _docker_exec_payload(container_name, ["/bin/sh", "-c", script], "/"),
+        )
+        if error:
+            return error
+        result = subprocess.run(
+            _start_exec_cmd(exec_id), capture_output=True, text=True, timeout=timeout_seconds,
+        )
+        return result.stdout
+    except Exception as e:  # noqa: BLE001
+        return f"Unexpected error: {e}"
+
+
+def kill_exec_session_script(sid_file: str, grace_seconds: int = STOP_GRACE_SECONDS) -> str:
+    """Shell that ends every process in the session recorded in ``sid_file``.
+
+    A Tty docker exec makes our ``sh`` a session leader, so everything the
+    command started — rspec, and Chrome, which Ferrum spawns in its own process
+    GROUP — is in that one session. Signalling the session (``pkill -s``) gets
+    them all; the process-group kill is the fallback for an image without
+    procps. Never by name: ``pkill -f puma`` is how you kill the customer's
+    app. SIGTERM, up to ``grace_seconds`` to exit, then SIGKILL.
+    """
+    q = shlex.quote(sid_file)
+    return (
+        f"sid=$(cat {q} 2>/dev/null); "
+        'case "$sid" in ""|*[!0-9]*) exit 0;; esac; '
+        'alive() { pgrep -s "$sid" >/dev/null 2>&1 || kill -0 -"$sid" 2>/dev/null; }; '
+        'pkill -TERM -s "$sid" 2>/dev/null; kill -TERM -"$sid" 2>/dev/null; '
+        f'i=0; while [ $i -lt {int(grace_seconds)} ] && alive; do sleep 1; i=$((i+1)); done; '
+        'pkill -KILL -s "$sid" 2>/dev/null; kill -KILL -"$sid" 2>/dev/null; '
+        f"rm -f {q}; exit 0"
+    )
+
+
+def rails_api_sh(snippet: str, workdir: str = WORKDIR, timeout_seconds: int = 60,
+                 thread_id=None) -> str:
     """Execute a command in the Rails Docker container via Docker API.
 
     Args:
         snippet: The bash command to execute
         workdir: Working directory inside the container
         timeout_seconds: Maximum time to wait for command completion (default 60, max 600)
+        thread_id: The chat thread, so the user's Stop can reach this command (LP-58)
+
+    The command runs INSIDE the Rails container, so ending our local ``curl`` does
+    not end it. Before LP-58 a timed-out command kept running there (a hung
+    system spec held Chrome and 1.9 GiB until an engineer killed the PID by hand).
+    Now a timeout and a Stop both end the command's whole session in the
+    container — see kill_exec_session_script.
     """
     # Clamp timeout to reasonable bounds (30 seconds minimum to 10 minutes max)
     timeout_seconds = max(30, min(timeout_seconds, 600))
@@ -1502,61 +1611,62 @@ def rails_api_sh(snippet: str, workdir: str = WORKDIR, timeout_seconds: int = 60
         # puts back. See scrub_unset_prefix for why blanking alone is not enough.
         unset_prefix = scrub_unset_prefix(scrub_env)
 
-        # Create the exec payload
-        payload = {
-            "AttachStdout": True,
-            "AttachStderr": True,
-            "Tty": True,
-            "Cmd": ["/bin/sh", "-lc", unset_prefix + snippet],
-            "WorkingDir": workdir,
-            # uid 1000 while the Rails server runs as root — which is also what
-            # makes /proc/1/environ unreadable from here, so the scrub below
-            # can't be sidestepped by reading the server's environment.
-            "User": "1000:1000",
-            "Env": scrub_env,
-        }
+        # Record this shell's session id so a timeout or Stop can end everything
+        # it starts. Removed when the shell exits normally.
+        sid_file = f"/tmp/leo-exec-{uuid.uuid4().hex}.sid"
+        session_prefix = f"echo $$ > {sid_file}; trap 'rm -f {sid_file}' EXIT; "
 
-        # Create exec instance using curl
-        create_cmd = [
-            "curl", "--silent", "--show-error", "--fail-with-body",
-            "--unix-socket", "/var/run/docker.sock",
-            "-H", "Content-Type: application/json",
-            "--data-binary", json.dumps(payload),
-            f"http://localhost/containers/{container_name}/exec"
-        ]
-        
-        create_result = subprocess.run(create_cmd, capture_output=True, text=True, timeout=30)
-        if create_result.returncode != 0:
-            return f"CREATE-EXEC ERROR: {create_result.stderr or create_result.stdout}"
-        
-        # Parse exec ID
+        payload = _docker_exec_payload(
+            container_name,
+            ["/bin/sh", "-lc", session_prefix + unset_prefix + snippet],
+            workdir,
+            scrub_env,
+        )
+        exec_id, error = _create_exec(container_name, payload)
+        if error:
+            return error
+
+        # Own process group locally too, so ending curl never touches llamabot.
+        proc = subprocess.Popen(
+            _start_exec_cmd(exec_id), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
+        )
+        started = time.monotonic()
+        stopped = threading.Event()
+
+        def _end_session():
+            rails_exec_quick(kill_exec_session_script(sid_file), timeout_seconds=STOP_GRACE_SECONDS + 15)
+
+        def _stop_by_user():
+            stopped.set()
+            _end_session()
+
+        from app.lib import chat_stall
+        chat_stall.attach_kill(thread_id, _stop_by_user)
         try:
-            exec_data = json.loads(create_result.stdout)
-            exec_id = exec_data["Id"]
-        except (KeyError, json.JSONDecodeError) as e:
-            return f"BAD CREATE RESPONSE: {create_result.stdout}"
-        
-        # Validate exec ID format (64 character hex string)
-        if not re.match(r'^[0-9a-f]{64}$', exec_id):
-            return f"No exec Id parsed; aborting. Got: {exec_id}"
-        
-        # Start exec instance using curl
-        start_cmd = [
-            "curl", "-N", "--silent", "--show-error", "--fail-with-body",
-            "--unix-socket", "/var/run/docker.sock",
-            "-H", "Content-Type: application/json",
-            "-d", '{"Detach":false,"Tty":true}',
-            f"http://localhost/exec/{exec_id}/start"
-        ]
-        
-        start_result = subprocess.run(start_cmd, capture_output=True, text=True, timeout=timeout_seconds)
-        if start_result.returncode != 0:
-            return f"START-EXEC ERROR: {start_result.stderr or start_result.stdout}"
-        
-        return start_result.stdout
-        
+            stdout, stderr = proc.communicate(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            _end_session()
+            try:
+                stdout, _ = proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                stdout, _ = proc.communicate()
+            elapsed = time.monotonic() - started
+            return f"{TIMED_OUT_PREFIX} after {elapsed:.0f} s.\n{stdout or ''}"
+        finally:
+            chat_stall.attach_kill(thread_id, None)
+
+        if stopped.is_set():
+            elapsed = time.monotonic() - started
+            return f"{STOPPED_PREFIX} after {elapsed:.0f} s.\n{stdout or ''}"
+        if proc.returncode != 0:
+            return f"START-EXEC ERROR: {stderr or stdout}"
+
+        return stdout
+
     except subprocess.TimeoutExpired:
-        return "Command timed out"
+        return TIMED_OUT_PREFIX
     except Exception as e:
         return f"Unexpected error: {str(e)}"
 
@@ -2020,6 +2130,48 @@ def fix_permissions(
         return Command(update={"messages": [ToolMessage(f"Error fixing permissions: {e}", tool_call_id=tool_call_id)]})
 
 
+def _runtime_thread_id(runtime):
+    """The chat thread a tool call belongs to, or None outside a chat."""
+    try:
+        config = getattr(runtime, "config", None) or {}
+        return (config.get("configurable") or {}).get("thread_id")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _with_outcome_diagnostics(thread_id, command: str, raw_result: str) -> str:
+    """Record how the command ended (Fix C) and say WHY when it was the box.
+
+    A bare "Command timed out" is what let Leo re-run the same system spec 3
+    seconds later on 2026-11-25. The result now names the cause.
+    """
+    text = raw_result or ""
+    env_reason = tool_guard.env_failure_reason(text)
+    if text.startswith(STOPPED_PREFIX):
+        tool_guard.record_outcome(thread_id, command, "stopped")
+        return (
+            text.split("\n", 1)[0]
+            + " The user stopped this command, which usually means it was taking too "
+            "long. Do not run it again unchanged; read the user's latest message.\n"
+            + text.split("\n", 1)[-1]
+        )
+    if text.startswith(TIMED_OUT_PREFIX):
+        mem = tool_guard.parse_memory_probe(rails_exec_quick(tool_guard.MEMORY_PROBE_SCRIPT, 15))
+        reasons = [r for r in (env_reason, tool_guard.describe_memory(mem)) if r]
+        reason = "; ".join(reasons)
+        tool_guard.record_outcome(thread_id, command, "timed_out", reason)
+        head, _, rest = text.partition("\n")
+        return (
+            f"{head.rstrip('.')}: {reason}. The command and everything it started were "
+            "ended. Do not re-run it unchanged.\n" + rest
+        )
+    if env_reason:
+        tool_guard.record_outcome(thread_id, command, "env_error", env_reason)
+        return text + f"\n\n[Environment failure: {env_reason}. Re-running unchanged will fail the same way.]"
+    tool_guard.record_outcome(thread_id, command, "ok")
+    return text
+
+
 @tool(description=BASH_COMMAND_FOR_RAILS_DESCRIPTION)
 def bash_command(
     command: str,
@@ -2039,7 +2191,29 @@ def bash_command(
     # Ruby: `Rails.env` contains ".env", and the system prompt told the agent to
     # run `rails runner "puts ENV['HOSTED_DOMAIN']"` — a command the filter then
     # refused. Two friction reports, both false positives.
-    raw_result = rails_api_sh(command, workdir, timeout_seconds)
+    thread_id = _runtime_thread_id(runtime)
+
+    # LP-58 Fix C: the identical command already failed for a reason a re-run
+    # cannot fix. Refuse before spawning anything.
+    refusal = tool_guard.refuse_repeat(thread_id, command)
+    if refusal:
+        return Command(update={"messages": [ToolMessage(refusal, tool_call_id=tool_call_id)]})
+
+    # LP-58 Fix D: headless Chrome on a box without the memory for it is an OOM
+    # loop, not a test run.
+    if tool_guard.is_browser_test(command):
+        mem = tool_guard.parse_memory_probe(rails_exec_quick(tool_guard.MEMORY_PROBE_SCRIPT, 15))
+        if mem and mem["free"] < tool_guard.BROWSER_MIN_FREE_BYTES:
+            tool_guard.record_outcome(
+                thread_id, command, "skipped_low_memory", tool_guard.describe_memory(mem),
+            )
+            tool_guard.save_box_memory_note(mem)
+            return Command(update={"messages": [ToolMessage(
+                tool_guard.low_memory_refusal(mem), tool_call_id=tool_call_id,
+            )]})
+
+    raw_result = rails_api_sh(command, workdir, timeout_seconds, thread_id=thread_id)
+    raw_result = _with_outcome_diagnostics(thread_id, command, raw_result)
 
     # Truncate large outputs to prevent context window explosion
     result = truncate_output(raw_result, BASH_OUTPUT_MAX_CHARS)

@@ -2754,6 +2754,7 @@ body.instance-locked .lock-modal-overlay {
     display: block;
 }
 
+
 /* Copy + feedback (👍/👎) buttons for AI messages — shared control row, top-right */
 [data-llamabot="copy-btn"],
 [data-llamabot="thumb-up-btn"],
@@ -2801,6 +2802,89 @@ body.instance-locked .lock-modal-overlay {
 [data-llamabot="ai-message"] [data-llamabot="thumb-up-btn"]:has(.fa-solid),
 [data-llamabot="ai-message"] [data-llamabot="thumb-down-btn"]:has(.fa-solid) {
     opacity: 1;
+}
+
+/* LP-53: the control row is the bubble's FIRST child and sticks to the top of
+   the chat while a tall reply scrolls past, so Copy is never off-screen. It is
+   zero-height, so it takes no room and covers no text; the buttons inside are
+   absolute and offset by the bubble's padding (0.65rem 0.85rem) to land where
+   they always did — 4px from the bubble's top-right corner. */
+[data-llamabot="ai-message"] [data-llamabot="message-actions"],
+[data-llamabot="human-message"] [data-llamabot="message-actions"] {
+    position: sticky;
+    top: 0.65rem;
+    height: 0;
+    z-index: 2;
+}
+[data-llamabot="message-actions"] > button {
+    top: calc(4px - 0.65rem) !important;
+    margin-right: -0.85rem;
+    /* 28px = the gap between the buttons' right offsets, so the four touch and
+       form one solid strip: no text shows through between them when stuck. */
+    width: 28px;
+    padding-left: 0;
+    padding-right: 0;
+    text-align: center;
+    border-radius: 0;
+}
+/* Stuck over the text, a button needs the bubble's colour behind it. */
+[data-llamabot="ai-message"] [data-llamabot="message-actions"] > button {
+    background-color: var(--message-ai-bg);
+}
+[data-llamabot="human-message"] [data-llamabot="message-actions"] > button {
+    background-color: var(--message-user-bg);
+}
+[data-llamabot="message-actions"] > button:hover {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1));
+}
+
+/* LP-53: bottom-right Copy on a finished AI reply. Always visible — no hover
+   needed, so it works on touch screens and is the cue that the reply ended. */
+[data-llamabot="message-footer"] {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.4rem;
+}
+
+[data-llamabot="copy-bottom-btn"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    color: rgba(255, 255, 255, 0.85);
+    cursor: pointer;
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    transition: color 0.2s, background-color 0.2s, border-color 0.2s;
+}
+
+[data-llamabot="copy-bottom-btn"]:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.7);
+    color: #fff;
+}
+
+[data-llamabot="copy-bottom-btn"]:focus-visible,
+[data-llamabot="copy-btn"]:focus-visible,
+[data-llamabot="thumb-up-btn"]:focus-visible,
+[data-llamabot="thumb-down-btn"]:focus-visible,
+[data-llamabot="reply-btn"]:focus-visible {
+    opacity: 1;
+    outline: 2px solid #a78bfa;
+    outline-offset: 2px;
+}
+
+/* LP-53: touch screens have no hover, so the top controls never appeared there. */
+@media (hover: none) {
+    [data-llamabot="copy-btn"],
+    [data-llamabot="thumb-up-btn"],
+    [data-llamabot="thumb-down-btn"],
+    [data-llamabot="reply-btn"] {
+        opacity: 1;
+    }
 }
 
 [data-llamabot="tool-message"] {
@@ -9273,6 +9357,75 @@ body.instance-locked .lock-modal-overlay {
     font-size: 0.75rem;
 }
 
+/* LP-54: code vs data, prominent rather than fine print */
+.save-status-header {
+    margin: 0 0 6px;
+    color: #e5e7eb;
+    font-size: 0.8rem;
+}
+.save-status .save-status-data-note {
+    color: #e5e7eb;
+    font-size: 0.8rem;
+}
+.save-status-header.hidden,
+.checkpoint-panel-message.hidden,
+.save-status-skipped.hidden,
+.btn-undo-discard-quiet.hidden {
+    display: none;
+}
+.checkpoint-panel-message {
+    margin: 6px 0 0;
+    color: #e5e7eb;
+    font-size: 0.78rem;
+}
+.save-status-skipped {
+    margin-top: 4px;
+    color: #a1a1aa;
+    font-size: 0.75rem;
+}
+.save-status-skipped summary {
+    cursor: pointer;
+    text-decoration: underline;
+}
+.save-status-skipped-list {
+    margin: 4px 0 0 16px;
+    padding: 0;
+    word-break: break-all;
+}
+.btn-undo-discard-quiet {
+    margin-top: 6px;
+    padding: 0;
+    background: none;
+    border: none;
+    color: #e5e7eb;
+    font-size: 0.75rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.discard-undo-actions {
+    display: flex;
+    gap: 6px;
+}
+.btn-dismiss-discard {
+    padding: 5px 10px;
+    border: 1px solid #6ee7b7;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    background: transparent;
+    color: #6ee7b7;
+}
+.btn-dismiss-discard:hover {
+    background: rgba(110, 231, 183, 0.15);
+}
+.save-status-skipped summary:focus-visible,
+.btn-undo-discard-quiet:focus-visible,
+.btn-undo-discard:focus-visible,
+.btn-dismiss-discard:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+}
+
 .btn-save-now:focus-visible,
 .save-status-autosave-link:focus-visible,
 .save-status-files-toggle:focus-visible,
@@ -11177,6 +11330,43 @@ body.instance-locked .lock-modal-overlay {
 .background-task-pill.hidden {
     display: none;
 }
+
+/* LP-58: live step + timer ("Running a command · 3m 40s"); ui/StepStatusPill.js.
+   Amber past 2 minutes, always paired with text and a Stop button. */
+.step-pill {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0.25rem 0.4rem 0.25rem 0.7rem;
+    margin-bottom: 0.5rem;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: rgba(255, 255, 255, 0.85);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+}
+.step-pill.hidden { display: none; }
+.step-pill.stalled {
+    background-color: #3a2a05;
+    border-color: #f59e0b;
+    color: #fde68a; /* 11:1 on #3a2a05 */
+}
+.step-pill-stop {
+    padding: 0.15rem 0.7rem;
+    border-radius: 999px;
+    border: 1px solid #f59e0b;
+    background-color: #f59e0b;
+    color: #1f1300; /* 8.5:1 on #f59e0b */
+    font-weight: 600;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+.step-pill-stop:hover { background-color: #fbbf24; }
+.step-pill-stop:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+.step-pill-stop.hidden, .step-pill-stop[hidden] { display: none; }
 
 /* ------------------------------------------------------------------
    LP-47: saved whole-app versions, top of the History panel

@@ -7,7 +7,8 @@ import re
 import threading
 import time
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import json
 from typing import List, Dict, Any, Optional
 from pathlib import Path, PurePosixPath
 
@@ -202,6 +203,13 @@ RAILS_MODELS_DIR = "rails/app/models/"
 RAILS_VIEWS_DIR = "rails/app/views/"
 
 
+def _age_days(iso: str) -> Optional[int]:
+    try:
+        return max(0, (_utcnow() - datetime.fromisoformat(iso)).days)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _pending_ref(backup_ref: str) -> str:
     return DISCARD_PENDING_REF_PREFIX + backup_ref[len(DISCARD_BACKUP_REF_PREFIX):]
 
@@ -290,7 +298,19 @@ INDEX_LOCK_WAIT_SECONDS = 2.0
 # What the History panel says when a save failed. Git's stderr goes to the log only.
 SAVE_FAILED_SENTENCE = "Leo couldn't save your latest changes. It will try again after the next turn."
 
+# LP-54: after the SAME error this many times in a row, stop promising a retry.
+SAVE_STUCK_AFTER = 3
+SAVE_STUCK_SENTENCE = (
+    "Leo can't make a save point right now. Your app and your data are safe and still "
+    "running. LlamaPress has been told and will fix it."
+)
+# At most one mothership report per box in this window, across restarts.
+SAVE_FAILURE_REPORT_EVERY = timedelta(hours=6)
+_REPORT_STAMP = "leo-save-failure-reported-at"   # under .git/, so never committed
+
 _last_save_error: Optional[str] = None
+_last_skipped: List[str] = []           # ignored untracked paths the last good save left out
+_failure: Optional[Dict[str, Any]] = None  # the current failure streak, None after a good save
 _has_leo_save: Optional[bool] = None    # cached once True: has Leo ever saved on this box?
 _backlog_pending = False                # this turn started with work nobody had saved
 
@@ -362,17 +382,60 @@ def _split_savable(paths: List[str]):
     return keep, dropped
 
 
-def _stage_savable() -> None:
-    """Stage what a save may commit, then make sure nothing else is staged."""
+def _tracked_paths() -> set:
+    result = _git_run("ls-files", "-z", timeout=30)
+    if result.returncode != 0:
+        raise Exception(f"Git ls-files failed: {result.stderr.strip()}")
+    return {p for p in result.stdout.split("\0") if p}
+
+
+def _ignored(paths: List[str]) -> set:
+    """Which of these UNTRACKED paths .gitignore / info/exclude say to leave alone."""
+    if not paths:
+        return set()
+    result = _git_run("check-ignore", "--stdin", "-z", input="\0".join(paths), timeout=30)
+    if result.returncode not in (0, 1):   # 1 = none ignored
+        raise Exception(f"Git check-ignore failed: {result.stderr.strip()}")
+    return {p for p in result.stdout.split("\0") if p}
+
+
+def _add(mode: List[str], paths: List[str]) -> None:
+    if not paths:
+        return
+    added = _git_run("--literal-pathspecs", "add", *mode, "--pathspec-from-file=-",
+                     "--pathspec-file-nul", input="\0".join(paths))
+    if added.returncode != 0:
+        raise Exception(f"Git add failed: {added.stderr.strip()}")
+
+
+def _stage_savable() -> List[str]:
+    """Stage what a save may commit, then make sure nothing else is staged.
+
+    Returns the ignored untracked paths it left out.
+
+    LP-54: never one `git add -A` over every path. Git aborts that whole command
+    when ANY explicit path sits under an ignored directory — even a tracked file
+    (leo-sepe: tracked bin/backups/ vs an unanchored `backups/` exclude rule, 100
+    failed saves in a row). Tracked paths go through `add -u`, which stages their
+    edits and deletions whatever the ignore rules say; untracked paths are checked
+    against the ignore rules first and the ignored ones are left out. Never
+    `--force`: that is how a .env or an upload would get committed.
+    """
     keep, dropped = _split_savable(_changed_paths())
     for path, why in dropped:
         logger.warning(f"Save left out {path} ({why})")
-    if keep:
-        added = _git_run("--literal-pathspecs", "add", "-A", "--pathspec-from-file=-",
-                         "--pathspec-file-nul", input="\0".join(keep))
-        if added.returncode != 0:
-            raise Exception(f"Git add failed: {added.stderr.strip()}")
+    tracked = _tracked_paths() if keep else set()
+    untracked = [p for p in keep if p not in tracked]
+    ignored = _ignored(untracked)
+    for path in sorted(ignored):
+        logger.warning(f"Save left out {path} (ignored)")
+    _add(["-u"], [p for p in keep if p in tracked])
+    _add([], [p for p in untracked if p not in ignored])
+    _unstage_refused(dropped)
+    return sorted(ignored)
 
+
+def _unstage_refused(dropped) -> None:
     # Belt and braces: anything already staged by someone else is checked too.
     staged = _git_run("diff", "--cached", "--name-only", "-z", timeout=30).stdout.split("\0")
     _, refused = _split_savable([p for p in staged if p])
@@ -388,6 +451,126 @@ def _stage_savable() -> None:
     result = _git_run("--literal-pathspecs", *unstage, *paths)
     if result.returncode != 0:
         raise Exception(f"Could not unstage a refused path: {result.stderr.strip()}")
+
+
+# --- LP-54: what the last save did, and telling LlamaPress when saves are stuck ---
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+_IGNORED_HEADER = "paths are ignored by one of your .gitignore files"
+
+
+def _classify_save_error(message: str):
+    """(error class, repo-relative paths git named). Never the stderr itself."""
+    text = message or ""
+    if _IGNORED_HEADER in text:
+        lines = text.split(_IGNORED_HEADER, 1)[1].splitlines()[1:]
+        paths = []
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("hint:"):
+                break
+            paths.append(line)
+        return "ignored_path", paths[:20]
+    lowered = text.lower()
+    for marker, cls in (("index.lock", "index_lock"), ("timed out", "timeout"),
+                        ("who you are", "identity"), ("empty ident", "identity"),
+                        ("permission denied", "permission"), ("no space left", "disk_full")):
+        if marker in lowered:
+            return cls, []
+    return "other", []
+
+
+def _record_save_success(skipped: List[str]) -> None:
+    global _failure, _last_save_error, _last_skipped
+    _failure = None
+    _last_save_error = None
+    _last_skipped = list(skipped or [])
+
+
+def _record_save_failure(exc: Exception) -> None:
+    """Count the streak, pick the panel sentence, and maybe tell the mothership."""
+    global _failure, _last_save_error
+    message = str(exc)
+    error_class, paths = _classify_save_error(message)
+    if _failure is not None and _failure.get("message") == message:
+        _failure["count"] += 1
+    else:
+        _failure = {"message": message, "count": 1, "error_class": error_class, "paths": paths}
+    _last_save_error = (SAVE_STUCK_SENTENCE if _failure["count"] >= SAVE_STUCK_AFTER
+                        else SAVE_FAILED_SENTENCE)
+    try:
+        _maybe_report_failure(_failure)
+    except Exception as e:  # noqa: BLE001 - reporting never breaks a save path
+        logger.warning(f"Could not report the save failure: {e}")
+
+
+def _report_stamp_path() -> Path:
+    return LEONARDO_PATH / ".git" / _REPORT_STAMP
+
+
+def _last_reported_at() -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(_report_stamp_path().read_text().strip())
+    except Exception:  # noqa: BLE001 - missing or unreadable = never reported
+        return None
+
+
+def _maybe_report_failure(failure: Dict[str, Any]) -> bool:
+    """At most one report per box per SAVE_FAILURE_REPORT_EVERY, kept across restarts."""
+    now = _utcnow()
+    last = _last_reported_at()
+    if last is not None and now - last < SAVE_FAILURE_REPORT_EVERY:
+        return False
+    try:
+        _report_stamp_path().write_text(now.isoformat())
+    except OSError as e:
+        logger.warning(f"Could not record the save-failure report time: {e}")
+    _dispatch_failure_report({
+        "box": os.getenv("INSTANCE_NAME") or os.getenv("LEONARDO_INSTANCE_NAME") or "unknown",
+        "error_class": f"CheckpointSaveFailed.{failure['error_class']}",
+        "fingerprint": f"checkpoint_save_failed:{failure['error_class']}",
+        "failure_count": failure["count"],
+        "paths": list(failure.get("paths") or []),
+    })
+    return True
+
+
+async def _send_failure_report(report: Dict[str, Any], mothership=None) -> bool:
+    try:
+        if mothership is None:
+            from app.services.mothership_client import MothershipClient
+            mothership = MothershipClient()
+        if not mothership.reporting_enabled:
+            return False
+        await mothership.report_error(
+            thread_id=None,
+            error_class=report["error_class"],
+            error_message=(f"Checkpoint saves are failing on {report['box']} "
+                           f"({report['failure_count']} in a row)"),
+            traceback_str=json.dumps({k: report[k] for k in ("box", "failure_count", "paths")}),
+            fingerprint=report["fingerprint"],
+            recovered=False,
+        )
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Save-failure report failed (non-fatal): {e}")
+        return False
+
+
+def _dispatch_failure_report(report: Dict[str, Any]) -> None:
+    """Fire and forget on a daemon thread; saves run with and without a loop."""
+    import asyncio
+
+    def _run():
+        try:
+            asyncio.run(_send_failure_report(report))
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"Save-failure report thread failed: {e}")
+
+    threading.Thread(target=_run, name="save-failure-report", daemon=True).start()
 
 
 def _anything_staged() -> bool:
@@ -425,7 +608,7 @@ def autosave_after_turn(request_text: Optional[str], thread_id: str = "") -> Opt
     A failure is logged and shown in the History panel; the tree stays dirty, so
     the next turn tries again.
     """
-    global _last_save_error, _has_leo_save, _backlog_pending
+    global _has_leo_save, _backlog_pending
     try:
         with REPO_LOCK:
             title = BACKLOG_TITLE if _backlog_pending and not _leo_has_saved() else turn_title(request_text)
@@ -437,9 +620,9 @@ def autosave_after_turn(request_text: Optional[str], thread_id: str = "") -> Opt
             _backlog_pending = False
         return result
     except Exception as e:  # noqa: BLE001 - a save must never break a turn
+        # create_checkpoint already recorded it for the panel and the report.
         logger.error(f"Auto-save failed on box {os.getenv('INSTANCE_NAME', '?')} "
                      f"(thread {thread_id}): {e}")
-        _last_save_error = SAVE_FAILED_SENTENCE
         return None
 
 
@@ -482,6 +665,8 @@ def save_status(turn_in_progress: bool = False) -> Dict[str, Any]:
         "turn_in_progress": bool(turn_in_progress),
         "changed_files": len(changed),
         "last_save_error": _last_save_error,
+        "last_save_skipped": list(_last_skipped),
+        "save_failure_count": _failure["count"] if _failure else 0,
         "autosave_enabled": autosave_enabled(),
     }
 
@@ -513,21 +698,26 @@ class CheckpointService:
         Raises:
             Exception: If git operations fail
         """
-        global _last_save_error
-        with REPO_LOCK:
-            result = CheckpointService._create_checkpoint_locked(thread_id, description, leo, skip_if_clean)
-        _last_save_error = None
+        try:
+            with REPO_LOCK:
+                result = CheckpointService._create_checkpoint_locked(
+                    thread_id, description, leo, skip_if_clean)
+        except Exception as e:
+            _record_save_failure(e)
+            raise
+        _record_save_success(result.get("skipped_ignored"))
         return result
 
     @staticmethod
     def _create_checkpoint_locked(thread_id, description, leo, skip_if_clean) -> Dict[str, Any]:
         try:
-            _stage_savable()
+            skipped_ignored = _stage_savable()
 
             if skip_if_clean and not _anything_staged():
                 head = _git_run("rev-parse", "HEAD", timeout=5).stdout.strip()
                 return {"checkpoint_id": head, "thread_id": thread_id, "description": description,
-                        "skipped": True, "changed_files": [], "changed_files_count": 0}
+                        "skipped": True, "changed_files": [], "changed_files_count": 0,
+                        "skipped_ignored": skipped_ignored}
 
             timestamp = datetime.now(timezone.utc).isoformat()
             subject = description if leo else f"🔖 Checkpoint: {description}"
@@ -596,7 +786,8 @@ Timestamp: {timestamp}
                 "description": description,
                 "created_at": checkpoint.created_at.isoformat(),
                 "changed_files": changed_files,
-                "changed_files_count": len(changed_files)
+                "changed_files_count": len(changed_files),
+                "skipped_ignored": skipped_ignored,
             }
 
         except subprocess.TimeoutExpired:
@@ -1102,6 +1293,8 @@ Timestamp: {timestamp}
                 "created_at": created_at,
                 "file_count": len(CheckpointService._backup_files(sha)),
                 "pending": _pending_ref(ref) in pending_refs,
+                # LP-54: the panel stops advertising a discard after a week.
+                "age_days": _age_days(created_at),
             })
         return backups
 

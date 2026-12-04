@@ -212,6 +212,31 @@ def is_usage_limit(exc: BaseException) -> bool:
     return any(marker in haystack for marker in _USAGE_LIMIT_MARKERS)
 
 
+#: What a provider says when OUR account has run out of money (LP-58). Seen raw in
+#: the chat on 2026-11-24 ("You have no credits remaining") — a customer read it as
+#: his own subscription failing. Status varies: 402 (OpenRouter), 429, even 400/403.
+_NO_CREDITS_MARKERS = (
+    "no credits",
+    "insufficient_quota",
+    "insufficient credits",
+    "insufficient_credits",
+    "out of credits",
+    "credit balance is too low",
+    "insufficient balance",
+    "insufficient_balance",
+    "billing_hard_limit",
+    "payment required",
+)
+
+
+def is_no_credits(exc: BaseException) -> bool:
+    """The provider account behind Leo is out of credit. Never the customer's."""
+    if _status_code_of(exc) == 402:
+        return True
+    haystack = (str(exc) + " " + " ".join(str(v) for v in _error_body(exc).values())).lower()
+    return any(marker in haystack for marker in _NO_CREDITS_MARKERS)
+
+
 def is_dead_credential(exc: BaseException) -> bool:
     """This provider will not answer us until a human acts (LP-21).
 
@@ -220,7 +245,11 @@ def is_dead_credential(exc: BaseException) -> bool:
     the ladder skips rung 1 for these. Before LP-21 a 401 surfaced as the turn's
     error and a usage-limit 429 burned rung 1's whole budget first.
     """
-    return _status_code_of(exc) in (401, 403) or is_usage_limit(exc)
+    return (
+        _status_code_of(exc) in (401, 403)
+        or is_usage_limit(exc)
+        or is_no_credits(exc)
+    )
 
 
 def _resets_at(exc: BaseException):
@@ -253,7 +282,9 @@ def describe_failure(exc: BaseException) -> dict:
     it can carry account ids and is not written for a user.
     """
     status = _status_code_of(exc)
-    if is_model_gone(exc):
+    if is_no_credits(exc):
+        code = "no_credits"
+    elif is_model_gone(exc):
         code = "model_gone"
     elif status in (401, 403):
         code = "auth"

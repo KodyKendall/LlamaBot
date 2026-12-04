@@ -85,6 +85,48 @@ def is_chatgpt_token_expired(exc: BaseException) -> bool:
     return "token_expired" in str(exc)
 
 
+# --- LP-58 Fix E: provider failures in one plain sentence ------------------
+#
+# 2026-11-24: LlamaPress's OpenAI account ran out of credit and the chat showed
+# the provider's own "You have no credits remaining". A Pro customer read it as
+# his subscription payment failing (task 639: 9 boxes, 21 errors). A provider's
+# error text is written for whoever holds the API key — us — so it never goes to
+# the chat. Telemetry keeps the raw text (describe_exception).
+
+OUR_SIDE_MESSAGE = (
+    "The AI service behind Leo had a problem on our side, not with your account."
+)
+_PROVIDER_MESSAGES = {
+    "no_credits": OUR_SIDE_MESSAGE + " We've been notified. Please try again in a few minutes.",
+    "auth": OUR_SIDE_MESSAGE + " We've been notified. Please try again in a few minutes.",
+    "rate_limit": "The AI service behind Leo is busy right now. Please try again in a minute.",
+    "provider_5xx": "The AI service behind Leo had a temporary problem. Please try again.",
+    "timeout": "The AI model stopped responding. Please try again, or pick another model.",
+}
+
+
+def provider_error_category(exc: BaseException):
+    """``no_credits | auth | rate_limit | provider_5xx | timeout``, or None.
+
+    None means "not a provider failure we reword" — the caller keeps its
+    existing text. The ChatGPT-plan cases are handled before this is asked.
+    """
+    from app.agents.leonardo import resilience
+
+    status = resilience._status_code_of(exc)
+    if resilience.is_no_credits(exc):
+        return "no_credits"
+    if status in (401, 403):
+        return "auth"
+    if status == 429:
+        return "rate_limit"
+    if isinstance(status, int) and 500 <= status < 600:
+        return "provider_5xx"
+    if status == 408 or isinstance(exc, TimeoutError) or "Timeout" in type(exc).__name__:
+        return "timeout"
+    return None
+
+
 def user_facing_error(exc: BaseException) -> str:
     """The text to put in the CHAT for this exception.
 
@@ -96,6 +138,9 @@ def user_facing_error(exc: BaseException) -> str:
         return _CHATGPT_EXPIRED_MESSAGE
     if _is_chatgpt_not_connected(exc):
         return str(exc)
+    category = provider_error_category(exc)
+    if category:
+        return _PROVIDER_MESSAGES[category]
     return describe_exception(exc)
 
 
@@ -111,6 +156,9 @@ def chat_error_content(prefix: str, exc: BaseException) -> str:
         return _CHATGPT_EXPIRED_MESSAGE
     if _is_chatgpt_not_connected(exc):
         return str(exc)
+    category = provider_error_category(exc)
+    if category:
+        return _PROVIDER_MESSAGES[category]
     return f"{prefix}: {describe_exception(exc)}"
 
 

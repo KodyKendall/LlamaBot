@@ -526,6 +526,14 @@ def _clean_policy_document(raw: dict, *, per_instance: bool = False) -> dict:
         if chains:
             clean["roles"] = chains
 
+    # LP-58: the model-call watchdog's limits. 0 switches one off fleet-wide.
+    if raw.get("step_timeouts") is not None:
+        from app.agents.leonardo.step_watchdog import clean_step_timeouts
+
+        timeouts = clean_step_timeouts(raw.get("step_timeouts"))
+        if timeouts:
+            clean["step_timeouts"] = timeouts
+
     return clean
 
 

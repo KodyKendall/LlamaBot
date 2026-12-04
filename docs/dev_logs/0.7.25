@@ -1,0 +1,14 @@
+0.7.25:
+[x] - LP-58: Hung model streams fail over after 90s/120s silence.
+[x] - LP-58: Stop now kills the running command, not just the turn.
+[x] - LP-58: Leo won't blindly re-run a command that just timed out.
+[x] - LP-58: Browser tests skipped on low-memory boxes, noted for later.
+[x] - LP-58: Provider credit errors no longer reach the chat raw.
+[x] - LP-58: Status pill shows step + timer, Stop after 2 minutes.
+[x] - LP-58: Chat stalls reported to the mothership (off on ZDR).
+[x] - LP-54: One ignored path no longer blocks every save.
+[x] - LP-54: Stuck saves say so honestly, no alert() popups.
+[x] - LP-54: Repeated save failures reported to the mothership (6h throttle).
+[x] - LP-54: History panel says code is saved, data backed up separately.
+[x] - LP-54: Old discard banners hide after 7 days; Dismiss works.
+[x] - LP-53: Copy button at the bottom of long Leo replies, visible on touch.

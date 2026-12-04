@@ -42,6 +42,7 @@ import { DiffViewer } from './checkpoints/DiffViewer.js';
 import { FaviconBadgeManager } from './ui/FaviconBadgeManager.js';
 import { StallMonitor } from './ui/StallMonitor.js';
 import { BackgroundTaskPill } from './ui/BackgroundTaskPill.js';
+import { StepStatusPill } from './ui/StepStatusPill.js';
 import { sendButtonAction } from './utils/sendButtonMode.js';
 import { chooseInitialModel, resolveRememberedModel, resolveNewThreadModel, modelOptionState } from './utils/modelDefaults.js';
 import { safeInit, selectedElementsOf } from './utils/safeInit.js';
@@ -1827,6 +1828,9 @@ class ChatApp {
   modelFailureReason(requested, failure) {
     const name = this.modelLabel(requested);
     switch (failure?.code) {
+      case 'no_credits':
+        // LP-58: our provider account, never the customer's. No vendor text.
+        return 'The AI service behind Leo had a problem on our side, not with your account.';
       case 'model_gone':
         return `${name} isn't available from its provider right now (model not found).`;
       case 'usage_limit': {
@@ -2862,6 +2866,35 @@ class ChatApp {
    * Status pill for background research ("Research running · 1:40"). Created on
    * first use, just above the thinking area, so it stays visible between turns.
    */
+  /** LP-58: what Leo is doing right now, with a timer and (when stuck) Stop. */
+  handleStepFrame(data) {
+    if (!this.stepStatusPill) {
+      const element = document.createElement('div');
+      element.className = 'step-pill hidden';
+      element.setAttribute('data-llamabot', 'step-pill');
+      const textEl = document.createElement('span');
+      textEl.className = 'step-pill-text';
+      const stopButton = document.createElement('button');
+      stopButton.type = 'button';
+      stopButton.className = 'step-pill-stop hidden';
+      stopButton.hidden = true;
+      stopButton.textContent = 'Stop';
+      stopButton.setAttribute('data-llamabot', 'step-pill-stop');
+      element.append(textEl, stopButton);
+      this.elements.thinkingArea?.parentNode?.insertBefore(element, this.elements.thinkingArea);
+      this.stepStatusPill = new StepStatusPill({
+        element,
+        textEl,
+        stopButton,
+        getThreadId: () => this.appState.getThreadId?.(),
+        onStopTool: (threadId) => this.webSocketManager?.send({ type: 'stop_tool', thread_id: threadId }),
+        onStopRun: () => this.handleStopClick(),
+        announce: (text) => window.LeoA11y?.announce(text),
+      });
+    }
+    this.stepStatusPill.handleFrame(data);
+  }
+
   handleBackgroundTask(data) {
     if (!this.backgroundTaskPill) {
       const element = document.createElement('div');

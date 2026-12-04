@@ -532,7 +532,8 @@ def test_status_endpoint_shape_and_turn_in_progress(repo, monkeypatch):
     finally:
         app.dependency_overrides = {}
     assert set(body) == {"clean", "last_saved_at", "turn_in_progress", "changed_files", "last_save_error",
-                         "autosave_enabled"}  # LP-49
+                         "autosave_enabled",  # LP-49
+                         "last_save_skipped", "save_failure_count"}  # LP-54
     assert body["turn_in_progress"] is True
 
 

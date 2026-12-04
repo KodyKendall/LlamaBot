@@ -4,6 +4,8 @@ import asyncio
 
 import os
 import logging
+
+from app.lib import chat_stall
 import time
 import json
 
@@ -505,12 +507,31 @@ class WebSocketHandler:
                         targets = [str(target)] if target else list(self._attached_threads)
                         cancelled_any = False
                         for tid in targets:
+                            # LP-58: cancelling the run does not reach a command
+                            # running in the Rails container; end it too.
+                            chat_stall.stop_step(tid)
                             if await run_manager.cancel(tid):
                                 cancelled_any = True
                         if cancelled_any and self._is_websocket_open(self.websocket):
                             await self.manager.send_personal_message({
                                 "type": "system_message",
                                 "content": "Previous task has been cancelled"
+                            }, self.websocket)
+                        continue
+
+                    # LP-58: Stop on the running TOOL only. The command (and
+                    # everything it started) is ended in the Rails container,
+                    # the tool returns "stopped by the user", and the turn goes
+                    # on to read whatever the user sent meanwhile.
+                    if isinstance(json_data, dict) and json_data.get("type") == "stop_tool":
+                        target = json_data.get("thread_id")
+                        step = chat_stall.stop_step(target) if target else None
+                        if self._is_websocket_open(self.websocket):
+                            await self.manager.send_personal_message({
+                                "type": "step_stopping",
+                                "thread_id": target,
+                                "stopped": step is not None,
+                                "name": step.name if step else None,
                             }, self.websocket)
                         continue
 
