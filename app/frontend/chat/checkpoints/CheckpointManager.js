@@ -13,7 +13,9 @@ import { GitGraphRenderer } from './GitGraphRenderer.js';
 import { GitHubAuthModal } from './GitHubAuthModal.js';
 import { DiscardUndoCard } from './DiscardUndoCard.js';
 import { confirmLargeDiscard, needsStrongWarning } from './discardWarning.js';
-import { describeSaveStatus, undoChangesConfirmText, DOT_LABEL } from './saveStatus.js';
+import {
+  describeSaveStatus, undoChangesConfirmText, DOT_LABEL, HEADER_TEXT, DATA_BACKUP_TEXT, showDiscardBanner,
+} from './saveStatus.js';
 import { VersionsSection } from './VersionsSection.js';
 
 export class CheckpointManager {
@@ -144,6 +146,20 @@ export class CheckpointManager {
         off: 'fa-circle-pause',
       }[view.state] || 'fa-circle-notch');
     }
+    q('.save-status-header')?.classList.toggle('hidden', view.autosaveOff);
+    const skippedBox = q('.save-status-skipped');
+    if (skippedBox) {
+      skippedBox.classList.toggle('hidden', !view.skipped?.length);
+      const list = q('.save-status-skipped-list');
+      if (list) {
+        list.textContent = '';
+        for (const path of view.skipped || []) {
+          const li = document.createElement('li');
+          li.textContent = path;
+          list.appendChild(li);
+        }
+      }
+    }
     q('.btn-save-now')?.classList.toggle('hidden', !view.showSaveNow);
     q('.save-status-autosave-link')?.classList.toggle('hidden', !view.autosaveOff);
 
@@ -160,6 +176,9 @@ export class CheckpointManager {
    * "Save now": one checkpoint of everything not yet in a save point.
    */
   async saveNow() {
+    // LP-54: never an alert(). The outcome shows in the panel: a failed save is
+    // recorded server-side and comes back through /status with honest wording.
+    this.showPanelMessage('');
     try {
       const response = await fetch('/api/checkpoints', {
         method: 'POST',
@@ -167,19 +186,28 @@ export class CheckpointManager {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ description: 'Saved your recent changes' })
       });
-      if (!response.ok) {
+      if (response.ok) {
+        await response.json();
+        this.fetchCheckpoints();
+      } else if (response.status === 409) {
+        // A coding task is still editing: a real reason, worth saying as is.
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Couldn't save your progress right now. Please try again in a moment.");
+        this.showPanelMessage(errorData.detail || '');
       }
-      await response.json();
-      this.showSuccess('All changes saved');
-      this.fetchCheckpoints();
     } catch (error) {
       console.error('Error saving:', error);
-      this.showError(error.message);
+      this.showPanelMessage("Couldn't reach Leo to save. Your app is still running.");
     }
     await this.refreshSaveStatus();
     this.checkUncommittedChanges();
+  }
+
+  /** One line of inline status in the History panel (role=status, polite). */
+  showPanelMessage(message) {
+    const el = this.checkpointPanel?.querySelector('.checkpoint-panel-message');
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('hidden', !message);
   }
 
   /**
@@ -236,6 +264,7 @@ export class CheckpointManager {
       </div>
       <div class="versions-mount"></div>
       <div class="save-status" data-llamabot="save-status" data-state="unknown">
+        <p class="save-status-header">${HEADER_TEXT}</p>
         <div class="save-status-row">
           <i class="save-status-icon fa-solid fa-circle-notch" aria-hidden="true"></i>
           <div class="save-status-body">
@@ -245,6 +274,11 @@ export class CheckpointManager {
           </div>
           <button type="button" class="btn-save-now hidden">Save now</button>
         </div>
+        <p class="checkpoint-panel-message hidden" role="status" aria-live="polite"></p>
+        <details class="save-status-skipped hidden">
+          <summary>Show skipped files</summary>
+          <ul class="save-status-skipped-list"></ul>
+        </details>
         <button type="button" class="save-status-files-toggle hidden" aria-expanded="false" aria-controls="changed-since-last-save">
           Changed since last save <i class="fa-solid fa-chevron-down uncommitted-expand-icon" aria-hidden="true"></i>
         </button>
@@ -252,16 +286,22 @@ export class CheckpointManager {
           <div class="uncommitted-file-list"></div>
           <button type="button" class="btn-discard-changes">Undo changes since last save</button>
         </div>
-        <p class="save-status-note">Saves your app's code. Your data is backed up separately by LlamaPress.</p>
+        <p class="save-status-note save-status-data-note">${DATA_BACKUP_TEXT}</p>
+        <button type="button" class="btn-undo-discard-quiet hidden">Restore files from an earlier discard</button>
       </div>
       <div class="discard-undo-banner hidden">
         <div class="discard-undo-info">
           <i class="fa-solid fa-rotate-left"></i>
           <span class="discard-undo-text">Discarded changes are recoverable</span>
         </div>
-        <button class="btn-undo-discard" title="Restore the changes you last discarded">
-          Undo discard
-        </button>
+        <div class="discard-undo-actions">
+          <button type="button" class="btn-undo-discard" title="Restore the changes you last discarded">
+            Undo discard
+          </button>
+          <button type="button" class="btn-dismiss-discard" aria-label="Dismiss the discarded files notice">
+            Dismiss
+          </button>
+        </div>
       </div>
       <div class="save-checkpoint-form hidden">
         <input type="text" class="checkpoint-message-input" placeholder="Describe your changes...">
@@ -351,6 +391,12 @@ export class CheckpointManager {
     // Undo the last discard — a discard now snapshots first, so it is recoverable
     const undoDiscardBtn = panel.querySelector('.btn-undo-discard');
     undoDiscardBtn.onclick = () => this.undoDiscard();
+    // LP-54: the banner can be dismissed (the backup is kept), and the backup
+    // stays reachable after the banner is gone.
+    panel.querySelector('.btn-dismiss-discard').onclick = () => {
+      if (this.latestDiscardRef) this.dismissDiscard(this.latestDiscardRef);
+    };
+    panel.querySelector('.btn-undo-discard-quiet').onclick = () => this.undoDiscard();
 
     // "Changed since last save" expands the file list (with Undo changes inside)
     const filesToggle = panel.querySelector('.save-status-files-toggle');
@@ -649,10 +695,15 @@ export class CheckpointManager {
       const data = await response.json();
       this.undoCard.render(data.backups);
       if (!banner) return;
-      banner.classList.toggle('hidden', !data.has_backups);
+      const latest = data.has_backups ? data.backups[0] : null;
+      const show = showDiscardBanner(latest);
+      this.latestDiscardRef = latest?.ref || null;
+      banner.classList.toggle('hidden', !show);
+      // The backup outlives the banner: Undo stays one click away in the panel.
+      this.checkpointPanel?.querySelector('.btn-undo-discard-quiet')
+        ?.classList.toggle('hidden', !latest || show);
 
-      if (data.has_backups) {
-        const latest = data.backups[0];
+      if (show) {
         banner.querySelector('.discard-undo-text').textContent =
           `${latest.file_count} discarded file(s) can still be restored`;
       }
@@ -660,6 +711,7 @@ export class CheckpointManager {
       // Never block the panel on this — worst case the undo button stays hidden.
       console.error('Error checking discard backups:', error);
       banner?.classList.add('hidden');
+      this.checkpointPanel?.querySelector('.btn-undo-discard-quiet')?.classList.add('hidden');
     }
   }
 
@@ -1480,7 +1532,7 @@ export class CheckpointManager {
     if (this.chatApp.showNotification) {
       this.chatApp.showNotification(message, 'success');
     } else {
-      alert(message);
+      this.showPanelMessage(message);
     }
   }
 
@@ -1492,7 +1544,7 @@ export class CheckpointManager {
     if (this.chatApp.showNotification) {
       this.chatApp.showNotification(message, 'error');
     } else {
-      alert('Error: ' + message);
+      this.showPanelMessage(message);
     }
   }
 

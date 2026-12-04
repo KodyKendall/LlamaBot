@@ -24,6 +24,7 @@ from app.agents.leonardo.llm_factory import (
 # where it does not) — never a hardcoded id, or a turn that arrives without
 # an explicit llm_model silently ignores the fleet default.
 from app.agents.leonardo import model_health
+from app.agents.leonardo import step_watchdog
 from app.agents.leonardo.personal_cookbook_context import personal_cookbook_section
 from app.agents.leonardo.model_policy import enabled_default_model, fallback_model
 from app.agents.leonardo.resilience import (
@@ -473,6 +474,16 @@ _IMAGE_BLOCK_TYPES = frozenset(
 )
 
 
+def _mark_stall(outcome: str) -> None:
+    """Tag the running step for the LP-58 stall report. Never raises."""
+    try:
+        from app.lib import chat_stall
+
+        chat_stall.mark_current(outcome)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("could not mark the stall: %s", e)
+
+
 def _notify_retry(attempt: int, *, sync: bool):
     """Push "Model is not responding. Retrying (N of M)…" into the shimmer.
 
@@ -814,12 +825,43 @@ class DynamicModelMiddleware(AgentMiddleware):
         fallbacks_used = 0
         attempt = 0
         started_at = time.monotonic()
+        watchdog_retried = False
         while True:
             try:
-                return await handler(req)
+                return await step_watchdog.watch(req, handler)
             except Exception as e:
                 attempt += 1
                 elapsed = time.monotonic() - started_at
+                # LP-58 Fix A: the step went silent past the policy limit. Retry
+                # the same model once (one dead replica is common), then move to
+                # the LP-21 backup. Ahead of every other branch: it is a
+                # TimeoutError, and the generic transient branch would otherwise
+                # spend the whole rung-1 budget re-waiting the same silence.
+                if isinstance(e, step_watchdog.ModelStepTimeout):
+                    logger.warning(
+                        f"{llm_model} watchdog: {e.phase} silence for "
+                        f"{e.seconds:.0f}s (step elapsed {elapsed:.0f}s)"
+                    )
+                    _mark_stall("watchdog")
+                    if not watchdog_retried:
+                        watchdog_retried = True
+                        await _notify_retry(1, sync=False)
+                        continue
+                    fallback = (
+                        None if fallbacks_used >= _MODEL_FALLBACK_MAX_RUNGS
+                        else self._next_rung(request, llm_model, tried)
+                    )
+                    if fallback is None:
+                        raise
+                    await _announce_fallback(llm_model, fallback, sync=False, exc=e)
+                    llm_model = fallback
+                    tried.add(fallback)
+                    fallbacks_used += 1
+                    req = self._override(request, llm_model)
+                    attempt = 0
+                    watchdog_retried = False
+                    started_at = time.monotonic()
+                    continue
                 # A RETIRED model is the one failure that is both pointless to
                 # retry and perfectly recoverable by moving. It is not transient,
                 # so before 0.7.6 it fell into the branch below and the raw

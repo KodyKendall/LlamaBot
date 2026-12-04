@@ -457,6 +457,26 @@ class RequestHandler:
         )
         if status == "queued":
             logger.info(f"Queued mid-turn message on thread {thread_id} (run left running)")
+            await self._offer_to_stop_running_tool(thread_id, websocket)
+
+    async def _offer_to_stop_running_tool(self, thread_id: str, websocket) -> None:
+        """LP-58: a message arrived while a step runs — say so, and offer Stop.
+
+        Before this the message just queued behind the tool, and a hung test
+        suite meant it waited forever. Counts as a nudge for the stall report.
+        """
+        from app.lib import chat_stall
+
+        try:
+            chat_stall.note_user_message(thread_id)
+            step = chat_stall.current_step(thread_id)
+            if step is None or step.kind != "tool" or step.elapsed() < 10:
+                return
+            frame = chat_stall.status_frame(step)
+            frame.update({"type": "step_busy", "elapsed_s": int(step.elapsed())})
+            await websocket.send_json(frame)
+        except Exception as e:  # noqa: BLE001 - a notice never fails a message
+            logger.debug("could not offer to stop the running tool: %s", e)
 
     def _queued_run_factory(self, items: list):
         """Build the run for queued messages: one turn carrying all of them.

@@ -12,6 +12,12 @@ import {
   paywallCardCopy,
   paywallOffersChatgpt,
 } from './paywallCopy.js';
+
+const COPY_ICON = '<i class="fa-regular fa-copy" aria-hidden="true"></i>';
+const CHECK_ICON = '<i class="fa-solid fa-check" aria-hidden="true"></i>';
+const COPY_BOTTOM_IDLE = `${COPY_ICON}<span>Copy</span>`;
+const COPY_BOTTOM_DONE = `${CHECK_ICON}<span>Copied</span>`;
+
 let _mintedKeySeq = 0;
 
 /**
@@ -261,6 +267,9 @@ export class MessageRenderer {
       // Always, including for the empty bubble the stream opens with. Rating a
       // reply is most valuable at the moment it goes wrong, which is mid-run.
       this.addCopyButton(messageDiv);
+      // A bubble born with its text (history, a whole message frame) is already
+      // final. A streamed one opens empty and gets this from finalizeAiMessages().
+      if (safeContent.trim()) this.addBottomCopyButton(messageDiv);
     }
 
     this.insertMessage(messageDiv);
@@ -314,18 +323,14 @@ export class MessageRenderer {
     actions.setAttribute('data-llamabot', 'message-actions');
 
     const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
     copyBtn.setAttribute('data-llamabot', 'copy-btn');
-    copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i>';
+    copyBtn.setAttribute('aria-label', 'Copy message');
+    copyBtn.innerHTML = COPY_ICON;
     copyBtn.title = 'Copy raw markdown';
     copyBtn.onclick = (e) => {
       e.stopPropagation();
-      const rawContent = messageDiv.getAttribute('data-raw-content');
-      navigator.clipboard.writeText(rawContent).then(() => {
-        copyBtn.innerHTML = '<i class="fa-solid fa-check"></i>';
-        setTimeout(() => {
-          copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i>';
-        }, 1500);
-      });
+      this.copyMessage(messageDiv, copyBtn, COPY_ICON, CHECK_ICON);
     };
     actions.appendChild(copyBtn);
 
@@ -350,7 +355,57 @@ export class MessageRenderer {
     replyBtn.title = 'Reply to this message';
     actions.appendChild(replyBtn);
 
-    messageDiv.appendChild(actions);
+    // FIRST in the bubble, not last: the row is position:sticky (LP-53) and a
+    // sticky element can only stick from where it sits in the flow — appended
+    // after a long reply it would sit at the bottom and never reach the top.
+    messageDiv.insertBefore(actions, messageDiv.firstChild);
+  }
+
+  /**
+   * Copy a message's full raw markdown and confirm it: checkmark for 1.5s plus a
+   * polite "Copied" for screen readers. Shared by the top and bottom buttons, so
+   * both always copy the same thing — data-raw-content, first line to last.
+   */
+  copyMessage(messageDiv, btn, idleHtml, doneHtml) {
+    const rawContent = messageDiv.getAttribute('data-raw-content') || '';
+    return navigator.clipboard.writeText(rawContent).then(() => {
+      btn.innerHTML = doneHtml;
+      window.LeoA11y?.announce('Copied');
+      setTimeout(() => {
+        btn.innerHTML = idleHtml;
+      }, 1500);
+    });
+  }
+
+  /**
+   * LP-53: a Copy button at the bottom-right of a FINISHED AI reply.
+   *
+   * At the end of a multi-screen report the top control row is off-screen, and
+   * on touch screens it never appeared (hover-only); users drag-selected and
+   * pasted half-reports. This one is always visible. It lives outside
+   * message-body so stream rewrites and resumes cannot wipe it, and it is only
+   * added once the reply is final, so its arrival also says "Leo is done".
+   * Idempotent: finalizeAiMessages() and resumes may call it again.
+   */
+  addBottomCopyButton(messageDiv) {
+    if (messageDiv.getAttribute('data-llamabot') !== 'ai-message') return;
+    if (messageDiv.querySelector('[data-llamabot="copy-bottom-btn"]')) return;
+
+    const footer = document.createElement('div');
+    footer.setAttribute('data-llamabot', 'message-footer');
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('data-llamabot', 'copy-bottom-btn');
+    btn.setAttribute('aria-label', 'Copy message');
+    btn.title = 'Copy the whole message';
+    btn.innerHTML = COPY_BOTTOM_IDLE;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      this.copyMessage(messageDiv, btn, COPY_BOTTOM_IDLE, COPY_BOTTOM_DONE);
+    };
+    footer.appendChild(btn);
+    messageDiv.appendChild(footer);
   }
 
   /**
@@ -889,19 +944,16 @@ export class MessageRenderer {
   finalizeAiMessages() {
     const aiMessages = this.messageHistory.querySelectorAll('[data-llamabot="ai-message"]');
     aiMessages.forEach(messageDiv => {
-      // Skip if already has a copy button
-      if (messageDiv.querySelector('[data-llamabot="copy-btn"]')) {
-        return;
-      }
-
       // Skip if no content
       const rawContent = messageDiv.getAttribute('data-raw-content');
       if (!rawContent || rawContent.trim() === '') {
         return;
       }
 
-      // Add copy button
+      // Both idempotent. The top row usually exists already (added when the
+      // bubble opened); the bottom button marks the reply as finished.
       this.addCopyButton(messageDiv);
+      this.addBottomCopyButton(messageDiv);
     });
   }
 

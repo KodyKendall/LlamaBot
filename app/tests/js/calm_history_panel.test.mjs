@@ -97,7 +97,9 @@ test('panel wording: Save now, Changed since last save, Undo changes, Go back, t
   assert.match(MANAGER, /Undo changes since last save/);
   assert.match(MANAGER, /Go back to this version/);
   assert.match(MANAGER, /Your current version is saved first\./);
-  assert.match(MANAGER, /Saves your app's code\. Your data is backed up separately by LlamaPress\./);
+  // LP-54: code vs data, as a header + a prominent line (copy lives in saveStatus.js).
+  assert.match(MANAGER, /\$\{HEADER_TEXT\}/);
+  assert.match(MANAGER, /\$\{DATA_BACKUP_TEXT\}/);
   assert.doesNotMatch(MANAGER, /Rollback to this commit/);
 });
 
