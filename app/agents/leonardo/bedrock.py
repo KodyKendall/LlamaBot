@@ -1,11 +1,15 @@
-"""AWS Bedrock provider (LP-29, 0.7.20).
+"""AWS Bedrock provider (LP-29 0.7.20; registry-driven since LP-66 0.7.26).
 
 For institutional boxes whose inference must stay inside their own AWS account
-(first: University of Utah, us-west-2). Today: Claude Haiku 5.5 only.
+(first: University of Utah, us-west-2).
 
-**GPT-6 Luna is not here on purpose.** OpenAI's models on Bedrock are the
-open-weight gpt-oss family; there is no Luna to register, and the ticket forbids
-substituting one.
+**Which models: the registry, not this file.** Every entry of kind
+``bedrock-converse`` (built in: Claude Haiku/Opus/Sonnet 5.5, GPT-6 Luna, GPT-6.1
+Terra; see model_registry.json) is built here from its data: ``model_id`` (or the
+``id_env`` override), ``family`` (the Converse provider) and ``request_fields``.
+A new Bedrock model is a registry entry, not a code change. (The 0.7.20 note
+that Luna "does not exist on Bedrock" was wrong: it is listed and ACTIVE in
+us-west-2, verified from our account 2026-11-12 and 2026-12-14.)
 
 **Credentials: the instance role, nothing else.** Every credential source except
 the ECS task role and the EC2 instance profile is removed from the botocore
@@ -18,11 +22,15 @@ quietly ignored.
 other box (the whole Hetzner fleet) answers "unavailable" without touching boto3
 or the metadata endpoint, so it costs nothing at startup or per request.
 
-**Model id.** Not verifiable from the dev box (no AWS access there). The default
-is a best guess at the regional on-demand id; ``BEDROCK_HAIKU_5_5_MODEL_ID``
-overrides it — set it from ``aws bedrock list-foundation-models --region
-us-west-2`` on the target box (an inference-profile id such as ``us.anthropic...``
-also works if on-demand is not offered). See docs/dev/bedrock_provider.md.
+**Model ids.** Not verifiable from the dev box (no AWS access there). Each
+entry's default is the id proven or listed in our account; its ``id_env``
+(e.g. ``BEDROCK_HAIKU_5_5_MODEL_ID``) overrides it per box. See
+docs/dev/bedrock_provider.md and docs/dev/model_registry.md.
+
+**No parallel_tool_calls.** Converse has no such switch, and langchain-aws 1.7.3
+turns ``bind_tools(..., parallel_tool_calls=False)`` into a ``parallelToolCalls``
+kwarg that ``_converse_params`` rejects — every Bedrock prompt failed on the
+U of U server (2026-12-14). :class:`BedrockConverseChat` drops it.
 
 boto3 / langchain-aws are imported lazily: a box without them still boots.
 """
@@ -36,18 +44,6 @@ logger = logging.getLogger(__name__)
 
 REGION_ENV = "BEDROCK_REGION"
 
-#: frontend name -> how to reach it on Bedrock.
-MODELS = {
-    "claude-haiku-5.5-bedrock": {
-        "id_env": "BEDROCK_HAIKU_5_5_MODEL_ID",
-        # UNVERIFIED regional on-demand id — see the module docstring.
-        "default_id": "anthropic.claude-haiku-5-5-v1:0",
-        "provider": "anthropic",
-        # Haiku 5.5 is adaptive-thinking only (a thinking budget is a 400).
-        "request_fields": {"thinking": {"type": "adaptive"}},
-    },
-}
-
 #: The only botocore credential providers kept: ECS task role, EC2 instance role.
 ROLE_PROVIDERS = ("container-role", "iam-role")
 _STATIC_KEY_VARS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
@@ -57,8 +53,17 @@ _cache_lock = threading.Lock()
 _cached = None  # (checked_at, bool)
 
 
+def _entry(model_name: str):
+    from app.agents.leonardo.openrouter_models import KIND_BEDROCK, get_openrouter_model
+
+    entry = get_openrouter_model(model_name)
+    if entry is None or entry.get("kind") != KIND_BEDROCK:
+        return None
+    return entry
+
+
 def is_bedrock_model(model_name: str) -> bool:
-    return model_name in MODELS
+    return _entry(model_name) is not None
 
 
 def region() -> str:
@@ -66,8 +71,11 @@ def region() -> str:
 
 
 def model_id(model_name: str) -> str:
-    entry = MODELS[model_name]
-    return (os.getenv(entry["id_env"]) or "").strip() or entry["default_id"]
+    entry = _entry(model_name)
+    if entry is None:
+        raise KeyError(model_name)
+    override = (os.getenv(entry["id_env"]) or "").strip() if entry.get("id_env") else ""
+    return override or entry["model_id"]
 
 
 def static_keys_present() -> bool:
@@ -134,9 +142,10 @@ def build_client(model_name: str):
     """
     import boto3
     from botocore.config import Config
-    from langchain_aws import ChatBedrockConverse
 
-    entry = MODELS[model_name]
+    entry = _entry(model_name)
+    if entry is None:
+        raise KeyError(f"{model_name!r} is not a Bedrock registry entry")
     region_name = region() or "us-west-2"
     runtime = boto3.Session(
         botocore_session=role_only_session(), region_name=region_name,
@@ -148,11 +157,37 @@ def build_client(model_name: str):
             retries={"total_max_attempts": 1, "mode": "standard"},
         ),
     )
-    return ChatBedrockConverse(
+    return _converse_class()(
         client=runtime,
         model_id=model_id(model_name),
-        provider=entry["provider"],
+        provider=entry["family"],
         region_name=region_name,
         max_tokens=16384,
-        additional_model_request_fields=entry["request_fields"],
+        additional_model_request_fields=entry["request_fields"] or None,
     )
+
+
+_CONVERSE_CLASS = None
+
+
+def _converse_class():
+    """ChatBedrockConverse minus the ``parallel_tool_calls`` argument it chokes on.
+
+    Built lazily so a box without langchain-aws still imports this module.
+    """
+    global _CONVERSE_CLASS
+    if _CONVERSE_CLASS is None:
+        from langchain_aws import ChatBedrockConverse
+
+        class BedrockConverseChat(ChatBedrockConverse):
+            def bind_tools(self, tools, *args, **kwargs):
+                kwargs.pop("parallel_tool_calls", None)
+                return super().bind_tools(tools, *args, **kwargs)
+
+            def _converse_params(self, *args, **kwargs):
+                kwargs.pop("parallelToolCalls", None)
+                kwargs.pop("parallel_tool_calls", None)
+                return super()._converse_params(*args, **kwargs)
+
+        _CONVERSE_CLASS = BedrockConverseChat
+    return _CONVERSE_CLASS

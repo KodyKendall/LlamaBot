@@ -186,25 +186,33 @@ def enforced() -> bool:
 def is_zdr_compliant(model_name: str) -> bool:
     """LlamaBot's own verdict on a model, independent of the mothership.
 
-    The customer's own ChatGPT plan and every config-registered gateway entry are
-    hard False: config cannot vouch for a vendor's retention terms, and a
-    registry entry can shadow a compiled name and point it at another host.
+    The customer's own ChatGPT plan is hard False. A config-kind registry entry
+    carries its own verdict, already restricted by the registry: from a box file
+    or a push only a Bedrock entry may claim ZDR (its traffic stays in the box's
+    own AWS account), so a gateway entry that shadows a compliant name loses it.
+    A built-in config entry that is switched off builds nothing, so it is not
+    compliant either (get_llm would otherwise fall through to the default model).
     """
     from app.agents.leonardo.llm_factory import _CHATGPT_SUBSCRIPTION_MODELS
     from app.agents.leonardo.model_capabilities import ZDR_COMPLIANT
-    from app.agents.leonardo.openrouter_models import is_openrouter_model
+    from app.agents.leonardo.openrouter_models import _BASE_MODELS, get_openrouter_model
 
     if model_name in _CHATGPT_SUBSCRIPTION_MODELS:
         return False
-    if is_openrouter_model(model_name):
+    entry = get_openrouter_model(model_name)
+    if entry is not None:
+        return entry.get("zdr") is True
+    if model_name in _BASE_MODELS:
         return False
     return ZDR_COMPLIANT.get(model_name, False) is True
 
 
 def compliant_models() -> list:
     from app.agents.leonardo.model_capabilities import ZDR_COMPLIANT
+    from app.agents.leonardo.openrouter_models import openrouter_models
 
-    return sorted(m for m in ZDR_COMPLIANT if is_zdr_compliant(m))
+    names = set(ZDR_COMPLIANT) | set(openrouter_models())
+    return sorted(m for m in names if is_zdr_compliant(m))
 
 
 def permitted_models(state: Optional[ZDRState] = None) -> list:

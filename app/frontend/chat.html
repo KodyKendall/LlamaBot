@@ -268,27 +268,7 @@
                              placeholder holds the selection for the few ms before that
                              fetch resolves; it is hidden, so it never appears in the list. -->
                         <option value="" data-llamabot="model-default-placeholder" hidden selected></option>
-                        <option value="gpt-6-luna" data-short-label="GPT-6 Luna">GPT-6 Luna</option>
-                        <option value="gpt-6-luna-chatgpt" data-short-label="Luna (ChatGPT)">GPT-6 Luna — my ChatGPT plan</option>
-                        <option value="gpt-6-sol-chatgpt" data-short-label="Sol (ChatGPT)">GPT-6 Sol — my ChatGPT plan</option>
-                        <option value="gpt-6-astra-chatgpt" data-short-label="Astra (ChatGPT)">GPT-6 Astra — my ChatGPT plan</option>
-                        <option value="deepseek-v4-flash" data-short-label="DeepSeek">DeepSeek V4 Flash</option>
-                        <option value="deepseek-v4.1-flash" data-short-label="DeepSeek V4.1" title="DeepSeek V4.1 Flash on DeepSeek's own API — 1M context, reads images. Uses the DEEPSEEK_API_KEY this box already has.">DeepSeek V4.1 Flash</option>
-                        <option value="deepseek-v4-pro" data-short-label="DeepSeek Pro">DeepSeek V4 Pro</option>
-                        <option value="deepseek-v4-flash-vision-exp" data-short-label="DeepSeek Vision">DeepSeek V4 Flash Vision</option>
-                        <option value="deepseek-v4-flash-gmi" data-short-label="DeepSeek GMI">DeepSeek V4 Flash (GMI)</option>
-                        <option value="deepseek-v4-flash-fireworks" data-short-label="DeepSeek FW">DeepSeek V4 Flash (Fireworks)</option>
-                        <option value="deepseek-v4.1-flash-fireworks" data-short-label="DeepSeek 4.1 FW" title="DeepSeek V4.1 Flash (2026-09-10) on Fireworks serverless — 1M context, natively multimodal (reads images), faster and cheaper than V4 Pro. Needs FIREWORKS_DEEPSEEK_API_KEY (or FIREWORKS_API_KEY) on this box.">DeepSeek V4.1 Flash (Fireworks)</option>
-                        <option value="qwen3.7-plus" data-short-label="Qwen">Qwen3.7 Plus</option>
-                        <option value="qwen3.8-27b-hetzner" data-short-label="Qwen3.8 HZ" title="Qwen3.8-27B on Hetzner's EU Inference API — 262k context, reads images. Rate limited to 10 requests/minute per key. Needs HETZNER_API_KEY on this box.">Qwen3.8 27B (Hetzner)</option>
-                        <option value="qwen3-8b-runpod" data-short-label="Qwen3 8B" title="Qwen3-8B served by vLLM on our own RunPod GPU. Needs RUNPOD_QWEN_BASE_URL on this box.">Qwen3 8B (RunPod self-hosted)</option>
-                        <option value="muse-glimmer-30b-runpod" data-short-label="Glimmer 30B" title="Muse Glimmer 30B (AWQ INT4) served by vLLM on our own RunPod GPU. Needs RUNPOD_GLIMMER_BASE_URL on this box.">Muse Glimmer 30B (RunPod self-hosted)</option>
-                        <option value="nemotron-lightning-30b-runpod" data-short-label="Nemotron 30B" title="NVIDIA Nemotron 3.5 Lightning 30B-A3B (NVFP4) served by vLLM on our own RunPod GPU, 131k context. Needs RUNPOD_NEMOTRON_BASE_URL on this box.">Nemotron 3.5 Lightning 30B (RunPod self-hosted)</option>
-                        <option value="nemotron-lightning-30b-fireworks" data-short-label="Nemotron FW" title="NVIDIA Nemotron 3.5 Lightning 30B-A3B on Fireworks serverless — same model as the RunPod entry, no pod to keep alive. Needs FIREWORKS_API_KEY (or FIREWORKS_DEEPSEEK_API_KEY) on this box.">Nemotron 3.5 Lightning 30B (Fireworks)</option>
-                        <option value="claude-haiku-5.5" data-short-label="Haiku 5.5" title="Anthropic's Claude Haiku 5.5 — fast and cheap, 1M context, reads images and PDFs. Needs ANTHROPIC_API_KEY on this box.">Claude Haiku 5.5</option>
-                        <option value="claude-haiku-5.5-bedrock" data-short-label="Haiku 5.5 AWS" title="Claude Haiku 5.5 served from this workspace's own AWS account (Bedrock). Reads images. Available only on boxes set up for AWS.">Claude Haiku 5.5 (AWS Bedrock)</option>
-                        <option value="muse-spark-1.2-contributor" data-short-label="Muse 1.2" title="Contributor tier: Meta may use these prompts and completions to train future models.">Muse Spark 1.2 (Contributor)</option>
-                        <option value="muse-spark-1.3-contributor" data-short-label="Muse 1.3" title="Meta's Muse Spark 1.3 (2026-09-02) — stronger agentic and coding work, ~20% fewer tool calls and ~25% fewer tokens than 1.2, 1M context. Contributor tier: Meta may use these prompts and completions to train future models. Needs META_API_KEY on this box.">Muse Spark 1.3 (Contributor)</option>
+                        <!-- LLAMABOT_MODEL_OPTIONS: the model <option>s are rendered here from the model registry (LP-66; app/agents/leonardo/model_registry.json, see routers/ui.py). -->
                     </select>
                 </div>
                 <!-- LP-21: what Leo moves to when the model above fails mid-turn.

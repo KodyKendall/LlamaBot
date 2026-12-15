@@ -292,6 +292,14 @@ _NEVER_SAVED_NAMES = (".env", ".env.*", "*.pem", "*.key")
 _NEVER_SAVED_NAME_EXCEPTIONS = (".env.example",)
 # Rails' storage/ (uploads), log/ and tmp/, at the repo root or in the rails/ app.
 _NEVER_SAVED_DIRS = ("storage", "log", "tmp")
+# LP-66: state LlamaBot or the server writes about THIS box, under .leonardo/.
+# Never user work: on U of U prod (2026-12-14) an auto-save that committed only
+# zdr_lock.json blocked every production deploy. User content in .leonardo/
+# (LEONARDO.md, BOOTSTRAP.md, brand, skills) still saves.
+_NEVER_SAVED_LEONARDO = (
+    "zdr_lock.json", "model_policy.json", "models.json", "openrouter_models.json",
+    "instance.json", "last_update.json", "update.log", "chatgpt-auth",
+)
 
 INDEX_LOCK_WAIT_SECONDS = 2.0
 
@@ -324,6 +332,8 @@ def is_never_saved(path: str) -> bool:
     if name not in _NEVER_SAVED_NAME_EXCEPTIONS and any(fnmatch.fnmatch(name, p) for p in _NEVER_SAVED_NAMES):
         return True
     if len(parts) > 1 and parts[0] in _NEVER_SAVED_DIRS:
+        return True
+    if len(parts) > 1 and parts[0] == ".leonardo" and parts[1] in _NEVER_SAVED_LEONARDO:
         return True
     return len(parts) > 2 and parts[0] == "rails" and parts[1] in _NEVER_SAVED_DIRS
 

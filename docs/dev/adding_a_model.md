@@ -1,5 +1,12 @@
 # Adding an LLM to the model dropdown
 
+> **Since 0.7.26 (LP-66) models live in `app/agents/leonardo/model_registry.json`.**
+> See [model_registry.md](model_registry.md). An OpenAI-compatible or Bedrock model is a
+> data entry (built-in file, `.leonardo/models.json`, or a mothership push). A model that
+> needs a new hand-written client is a `native` entry in the registry file plus its
+> `llm_factory` branch; the menu, capabilities, ZDR flag, fallback order and key env are
+> all read from the entry. The five-place table below is historical.
+
 Every model offered in the UI must be registered in **five** places. Miss one and the
 failure is silent rather than loud — `app/tests/test_model_registry_consistency.py`
 turns each miss into a red build, and its module docstring explains each symptom.

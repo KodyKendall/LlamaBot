@@ -1014,53 +1014,16 @@ async def available_models(request: Request):
     """
     from app.agents.leonardo.bedrock import available as bedrock_available, is_bedrock_model
 
-    # Map of model frontend values to their required API key env vars
-    # Values can be a single string or tuple of strings (checked in order, first found wins)
-    model_api_keys = {
-        "claude-4.5-haiku": "ANTHROPIC_API_KEY",
-        "claude-haiku-5.5": "ANTHROPIC_API_KEY",
-        # LP-29: no API key — BEDROCK_REGION is the per-box opt-in, and the real
-        # test (instance-role credentials) is bedrock.available(), applied below.
-        "claude-haiku-5.5-bedrock": "BEDROCK_REGION",
-        "claude-4.5-sonnet": "ANTHROPIC_API_KEY",
-        "gpt-5-mini": "OPENAI_API_KEY",
-        "gpt-5-codex": "OPENAI_API_KEY",
-        "gpt-5-nano": "OPENAI_API_KEY",
-        "gpt-5.4-nano": "OPENAI_API_KEY",
-        "gpt-6-luna": "OPENAI_API_KEY",
-        "gemini-3-flash": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-        "gemini-3-pro": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-        "gemini-3.1-flash-lite": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-        "deepseek-v4-flash": "DEEPSEEK_API_KEY",
-        "deepseek-v4-pro": "DEEPSEEK_API_KEY",
-        # DeepSeek's vision sibling — same key as the text models, which is the
-        # whole point of it (vision with no extra credential to provision).
-        "deepseek-v4-flash-vision-exp": "DEEPSEEK_API_KEY",
-        "deepseek-v4.1-flash": "DEEPSEEK_API_KEY",
-        "deepseek-v4-flash-gmi": "GMI_DEEPSEEK_API_KEY",
-        "deepseek-v4-flash-fireworks": "FIREWORKS_DEEPSEEK_API_KEY",
-        # V4.1 on the same Fireworks account; the account-wide key name is
-        # accepted as a fallback, matching get_llm's precedence.
-        "deepseek-v4.1-flash-fireworks": ("FIREWORKS_DEEPSEEK_API_KEY", "FIREWORKS_API_KEY"),
-        # Fireworks' account-wide key name, falling back to the DeepSeek-specific
-        # name already deployed on boxes — matches get_llm's precedence.
-        "nemotron-lightning-30b-fireworks": ("FIREWORKS_API_KEY", "FIREWORKS_DEEPSEEK_API_KEY"),
-        "qwen3.7-plus": "ALIBABA_API_KEY",
-        "qwen3.8-27b-hetzner": "HETZNER_API_KEY",
-        # Self-hosted vLLM pod: the "key" here is deliberately the BASE URL, not
-        # an API key. Availability means "this box is pointed at a RunPod
-        # endpoint" — the pod may legitimately run unauthenticated, so keying it
-        # on RUNPOD_QWEN_API_KEY would grey out a working model everywhere.
-        "qwen3-8b-runpod": "RUNPOD_QWEN_BASE_URL",
-        "muse-glimmer-30b-runpod": "RUNPOD_GLIMMER_BASE_URL",
-        "nemotron-lightning-30b-runpod": "RUNPOD_NEMOTRON_BASE_URL",
-        # Meta's docs call the key MODEL_API_KEY; their LiteLLM integration calls
-        # it META_API_KEY. Accept either, matching get_llm's precedence.
-        "muse-spark-1.2-contributor": ("META_API_KEY", "MODEL_API_KEY"),
-        # 1.3 is the same account and the same key as 1.2 — one Meta Model API
-        # key covers both ids, so a per-model key name would be fiction.
-        "muse-spark-1.3-contributor": ("META_API_KEY", "MODEL_API_KEY"),
-    }
+    # Which env var(s) make each model available, first found wins. Since LP-66
+    # this comes from the model registry (model_registry.json + the box file +
+    # the mothership push), not from a map maintained here.
+    from app.agents.leonardo.bedrock import region as bedrock_region
+    from app.agents.leonardo.model_registry_views import (
+        native_key_envs,
+        offered_registry_models,
+    )
+
+    model_api_keys = dict(native_key_envs())
 
     # Models paid for by the SIGNED-IN USER's ChatGPT plan. Their availability is
     # not an env var — it is whether this user has connected their account — so
@@ -1086,15 +1049,15 @@ async def available_models(request: Request):
         # Dropdown shaping must never 500 the chat page.
         logger.warning("Could not resolve ChatGPT connection status: %s", e)
 
-    # Config-driven registry entries (see openrouter_models). They are not in
-    # model_api_keys above — that map is hand-maintained per model, and the whole
-    # point of the registry is that adding an endpoint touches no code — so they
-    # are folded in here. Since 0.7.7 each entry carries its OWN key env(s)
-    # rather than all sharing OPENROUTER_API_KEY: an entry may name any
-    # OpenAI-compatible gateway, and greying it out on the wrong key would say
-    # "not configured" about a model the box can perfectly well run.
-    for model_value, registry_entry in openrouter_models().items():
-        model_api_keys.setdefault(model_value, tuple(registry_entry["api_key_env"]))
+    # Config-kind registry entries carry their OWN key env(s) (an entry may
+    # name any OpenAI-compatible gateway). A Bedrock entry has no key:
+    # BEDROCK_REGION is the per-box opt-in, and the real test (instance-role
+    # credentials) is bedrock.available(), applied below.
+    for model_value, registry_entry in offered_registry_models(bool(bedrock_region())).items():
+        if registry_entry["kind"] == "bedrock-converse":
+            model_api_keys[model_value] = ("BEDROCK_REGION",)
+        else:
+            model_api_keys[model_value] = tuple(registry_entry["api_key_env"])
 
     models = []
     for model_value, env_vars in model_api_keys.items():
@@ -1137,12 +1100,11 @@ async def available_models(request: Request):
             "disabled_by_policy": not enabled,
             "capabilities": get_model_capabilities(model_value),
         }
-        # Registry models have no <option> in chat.html — they are config, so the
-        # markup cannot know their names. Ship their labels and the frontend
-        # creates the option. Only sent for those: for a hardcoded model the
-        # dropdown's own markup stays authoritative.
+        # Config entries without a server-rendered <option> (no "menu" flag):
+        # ship their labels and the frontend creates the option. For a menu
+        # model the rendered markup stays authoritative.
         registry_entry = get_openrouter_model(model_value)
-        if registry_entry is not None:
+        if registry_entry is not None and not registry_entry.get("menu"):
             entry["label"] = registry_entry["label"]
             entry["short_label"] = registry_entry["short_label"]
         models.append(entry)

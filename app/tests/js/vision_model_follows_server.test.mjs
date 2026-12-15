@@ -50,9 +50,14 @@ test('an older backend that omits the field keeps the pre-0.7.5 behaviour', () =
 });
 
 test('the vision model is offered in the dropdown so the user can switch to it', () => {
+  // LP-66: the menu is rendered from the model registry into chat.html's marker.
   const block = CHAT_HTML.split('data-llamabot="model-select"')[1].split('</select>')[0];
-  assert.ok(block.includes(`value="${DS_VISION}"`), `${DS_VISION} missing from the dropdown`);
-  assert.ok(block.includes(`value="${MUSE}"`), `${MUSE} missing from the dropdown`);
+  assert.ok(block.includes('LLAMABOT_MODEL_OPTIONS'), 'the server-rendered options marker is missing');
+  const registry = JSON.parse(readFileSync(
+    resolve(APP_ROOT, 'agents', 'leonardo', 'model_registry.json'), 'utf8'));
+  const menu = Object.keys(registry.models).filter(name => registry.models[name].menu === true);
+  assert.ok(menu.includes(DS_VISION), `${DS_VISION} missing from the dropdown`);
+  assert.ok(menu.includes(MUSE), `${MUSE} missing from the dropdown`);
 });
 
 test('nothing switches the model for an image any more (LP-44)', () => {

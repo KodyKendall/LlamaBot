@@ -16,7 +16,9 @@ CHAT_HTML = Path(__file__).resolve().parents[1] / "frontend" / "chat.html"
 
 @pytest.fixture
 def html():
-    return CHAT_HTML.read_text()
+    from app.agents.leonardo.model_registry_views import inject_model_options
+
+    return inject_model_options(CHAT_HTML.read_text())
 
 
 # --- the blocked-host path ---------------------------------------------------

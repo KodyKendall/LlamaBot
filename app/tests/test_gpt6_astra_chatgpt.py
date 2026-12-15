@@ -46,4 +46,6 @@ def test_astra_is_never_the_box_default():
 
 
 def test_astra_is_offered_in_the_dropdown():
-    assert f'value="{ASTRA}"' in CHAT_HTML.read_text()
+    from app.agents.leonardo.model_registry_views import inject_model_options
+
+    assert f'value="{ASTRA}"' in inject_model_options(CHAT_HTML.read_text())

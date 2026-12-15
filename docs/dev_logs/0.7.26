@@ -1,0 +1,10 @@
+0.7.26:
+[x] - LP-66: Models live in a registry file, not code.
+[x] - LP-66: Box admins add models via .leonardo/models.json, no release.
+[x] - LP-66: Mothership can push model entries with the policy.
+[x] - LP-66: Model menu renders from the registry, not hard-coded HTML.
+[x] - LP-66: GPT-6 Luna and GPT-6.1 Terra on AWS Bedrock.
+[x] - LP-66: Claude Opus 5.5 and Sonnet 5.5 on AWS Bedrock (Sonnet off).
+[x] - LP-66: Haiku 5.5 on Bedrock uses the proven us. model id.
+[x] - LP-66: Bedrock chats no longer crash on parallelToolCalls.
+[x] - LP-66: Auto-save never commits .leonardo/ box state (zdr_lock.json).

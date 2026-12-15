@@ -424,6 +424,9 @@ window.LLAMABOT_CUSTOM_AGENT_MODES = {json.dumps(custom_agent_modes)};
 window.LLAMABOT_INSTANCE_LOCK = {json.dumps(instance_lock)};
 </script>'''
         html = html.replace('</head>', f'{config_script}</head>')
+        # LP-66: the model menu comes from the model registry, not from markup.
+        from app.agents.leonardo.model_registry_views import inject_model_options
+        html = inject_model_options(html)
         return HTMLResponse(content=html)
 
 
@@ -4236,22 +4239,8 @@ async def scheduled_jobs_page(user: User = Depends(engineer_or_admin_required)):
         let jobs = [];
         let runs = [];
 
-        const MODEL_LABELS = {
-            'gemini-3-flash': 'Gemini 3 Flash',
-            'gemini-3-pro': 'Gemini 3 Pro',
-            'claude-4.5-haiku': 'Claude 4.5 Haiku',
-            'claude-haiku-5.5': 'Claude Haiku 5.5',
-            'claude-haiku-5.5-bedrock': 'Claude Haiku 5.5 (AWS Bedrock)',
-            'claude-4.5-sonnet': 'Claude 4.5 Sonnet',
-            'gpt-5-mini': 'GPT-5 Mini',
-            'gpt-5-codex': 'GPT-5 Codex',
-            'deepseek-v4-flash': 'DeepSeek V4 Flash',
-            'deepseek-v4-flash-vision-exp': 'DeepSeek V4 Flash Vision',
-            'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash',
-            'deepseek-v4-flash-gmi': 'DeepSeek V4 Flash (GMI)',
-            'deepseek-v4-flash-fireworks': 'DeepSeek V4 Flash (Fireworks)',
-            'deepseek-v4.1-flash-fireworks': 'DeepSeek V4.1 Flash (Fireworks)',
-        };
+        // Every model's label, from the model registry (LP-66).
+        const MODEL_LABELS = __LLAMABOT_MODEL_LABELS__;
 
         // Labels for config-registered models arrive with the model list rather
         // than the static map above. Cached on load so a saved job still renders
@@ -4686,6 +4675,8 @@ async def scheduled_jobs_page(user: User = Depends(engineer_or_admin_required)):
 </body>
 </html>
 """
+    from app.agents.leonardo.model_registry_views import model_labels
+    html = html.replace("__LLAMABOT_MODEL_LABELS__", json.dumps(model_labels()).replace("</", "<\\/"))
     return HTMLResponse(content=html)
 
 
