@@ -334,7 +334,9 @@ def has_provider_key(model_name: str) -> bool:
         # says nothing about a config entry pointed at some other gateway, and
         # answering True there would let a box default to a model that 401s on
         # every turn.
-        return provider_key(*entry["api_key_env"]) != _MISSING_KEY_PLACEHOLDER
+        from app.agents.leonardo.openrouter_models import entry_has_credentials
+
+        return entry_has_credentials(entry)
 
     env_vars = DEFAULT_MODEL_KEY_ENVS.get(model_name)
     if not env_vars:
@@ -493,8 +495,12 @@ def supports_prompt_caching(model_name: str) -> bool:
     'cache_control'` and 500s every agent turn on that box.
     """
     # Bedrock-hosted Claude goes through ChatBedrockConverse, which has no
-    # cache_control kwarg (LP-29), so the name prefix alone is not enough.
+    # cache_control kwarg (LP-29), so the name prefix alone is not enough. Since
+    # LP-66 a Bedrock entry can have any name, so ask the registry too.
     if (model_name or "").endswith("-bedrock"):
+        return False
+    entry = get_openrouter_model(model_name or "")
+    if entry is not None and entry.get("kind") == "bedrock-converse":
         return False
     return (model_name or "").startswith(("claude", "anthropic"))
 
@@ -639,6 +645,11 @@ def _build_client(model_name: str):
     # shadow a compiled-in name; checked AFTER the policy gate above so a
     # registered model is still subject to DISABLED_MODELS like any other.
     openrouter_entry = get_openrouter_model(model_name)
+    if openrouter_entry is not None and openrouter_entry.get("kind") == "bedrock-converse":
+        # LP-66: every Bedrock model is a registry entry, built from its data and
+        # authenticated by the instance role only. See bedrock.py.
+        from app.agents.leonardo import bedrock
+        return bedrock.build_client(model_name)
     if openrouter_entry is not None:
         # provider_key(), never a bare os.getenv: the OpenAI SDK falls back to
         # OPENAI_API_KEY when api_key is None, which would send our OpenAI key to
@@ -1047,11 +1058,6 @@ def _build_client(model_name: str):
             thinking={"type": "enabled", "budget_tokens": 3000},
             max_retries=0,
         )
-    if model_name == "claude-haiku-5.5-bedrock":
-        # LP-29: same model, served from the box's own AWS account and
-        # authenticated by its instance role only. See app/agents/leonardo/bedrock.py.
-        from app.agents.leonardo import bedrock
-        return bedrock.build_client(model_name)
     if model_name == "claude-haiku-5.5":
         # Haiku 5.5 is adaptive-thinking only: a thinking budget (Haiku 4.5's
         # config above) is a 400 here. Effort stays at the model default.

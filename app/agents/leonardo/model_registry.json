@@ -1,0 +1,689 @@
+{
+  "_about": "LlamaBot's built-in model registry (LP-66). Box overrides: .leonardo/models.json; mothership: the 'models' key of the pushed policy. Later layers win by name. See docs/dev/model_registry.md.",
+  "fallback_order": [
+    "deepseek-v4-flash",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-pro",
+    "deepseek-v4-flash-vision-exp",
+    "deepseek-v4-flash-gmi",
+    "deepseek-v4-flash-fireworks",
+    "deepseek-v4.1-flash-fireworks",
+    "claude-4.5-sonnet",
+    "claude-4.5-haiku",
+    "claude-haiku-5.5",
+    "claude-haiku-5.5-bedrock",
+    "gpt-5-codex",
+    "gpt-5-mini",
+    "gpt-5-nano",
+    "gpt-5.4-nano",
+    "gpt-6-luna",
+    "gpt-6-luna-chatgpt",
+    "gpt-6-sol-chatgpt",
+    "gpt-6-astra-chatgpt",
+    "gemini-3-flash",
+    "gemini-3-pro",
+    "gemini-3.1-flash-lite",
+    "qwen3.7-plus",
+    "qwen3.8-27b-hetzner",
+    "qwen3-8b-runpod",
+    "muse-glimmer-30b-runpod",
+    "nemotron-lightning-30b-runpod",
+    "nemotron-lightning-30b-fireworks",
+    "muse-spark-1.2-contributor",
+    "muse-spark-1.3-contributor"
+  ],
+  "models": {
+    "gpt-6-luna": {
+      "kind": "native",
+      "label": "GPT-6 Luna",
+      "short_label": "GPT-6 Luna",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "gpt-6-luna-chatgpt": {
+      "kind": "chatgpt-plan",
+      "label": "GPT-6 Luna — my ChatGPT plan",
+      "short_label": "Luna (ChatGPT)",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false
+    },
+    "gpt-6-sol-chatgpt": {
+      "kind": "chatgpt-plan",
+      "label": "GPT-6 Sol — my ChatGPT plan",
+      "short_label": "Sol (ChatGPT)",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false
+    },
+    "gpt-6-astra-chatgpt": {
+      "kind": "chatgpt-plan",
+      "label": "GPT-6 Astra — my ChatGPT plan",
+      "short_label": "Astra (ChatGPT)",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false
+    },
+    "deepseek-v4-flash": {
+      "kind": "native",
+      "label": "DeepSeek V4 Flash",
+      "short_label": "DeepSeek",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "DEEPSEEK_API_KEY"
+      ]
+    },
+    "deepseek-v4.1-flash": {
+      "kind": "native",
+      "label": "DeepSeek V4.1 Flash",
+      "short_label": "DeepSeek V4.1",
+      "title": "DeepSeek V4.1 Flash on DeepSeek's own API — 1M context, reads images. Uses the DEEPSEEK_API_KEY this box already has.",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "DEEPSEEK_API_KEY"
+      ]
+    },
+    "deepseek-v4-pro": {
+      "kind": "native",
+      "label": "DeepSeek V4 Pro",
+      "short_label": "DeepSeek Pro",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "DEEPSEEK_API_KEY"
+      ]
+    },
+    "deepseek-v4-flash-vision-exp": {
+      "kind": "native",
+      "label": "DeepSeek V4 Flash Vision",
+      "short_label": "DeepSeek Vision",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "DEEPSEEK_API_KEY"
+      ]
+    },
+    "deepseek-v4-flash-gmi": {
+      "kind": "native",
+      "label": "DeepSeek V4 Flash (GMI)",
+      "short_label": "DeepSeek GMI",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "GMI_DEEPSEEK_API_KEY"
+      ]
+    },
+    "deepseek-v4-flash-fireworks": {
+      "kind": "native",
+      "label": "DeepSeek V4 Flash (Fireworks)",
+      "short_label": "DeepSeek FW",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "FIREWORKS_DEEPSEEK_API_KEY"
+      ]
+    },
+    "deepseek-v4.1-flash-fireworks": {
+      "kind": "native",
+      "label": "DeepSeek V4.1 Flash (Fireworks)",
+      "short_label": "DeepSeek 4.1 FW",
+      "title": "DeepSeek V4.1 Flash (2026-09-10) on Fireworks serverless — 1M context, natively multimodal (reads images), faster and cheaper than V4 Pro. Needs FIREWORKS_DEEPSEEK_API_KEY (or FIREWORKS_API_KEY) on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": true,
+      "api_key_env": [
+        "FIREWORKS_DEEPSEEK_API_KEY",
+        "FIREWORKS_API_KEY"
+      ]
+    },
+    "qwen3.7-plus": {
+      "kind": "native",
+      "label": "Qwen3.7 Plus",
+      "short_label": "Qwen",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": true
+      },
+      "zdr": false,
+      "api_key_env": [
+        "ALIBABA_API_KEY"
+      ]
+    },
+    "qwen3.8-27b-hetzner": {
+      "kind": "native",
+      "label": "Qwen3.8 27B (Hetzner)",
+      "short_label": "Qwen3.8 HZ",
+      "title": "Qwen3.8-27B on Hetzner's EU Inference API — 262k context, reads images. Rate limited to 10 requests/minute per key. Needs HETZNER_API_KEY on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "HETZNER_API_KEY"
+      ]
+    },
+    "qwen3-8b-runpod": {
+      "kind": "native",
+      "label": "Qwen3 8B (RunPod self-hosted)",
+      "short_label": "Qwen3 8B",
+      "title": "Qwen3-8B served by vLLM on our own RunPod GPU. Needs RUNPOD_QWEN_BASE_URL on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "RUNPOD_QWEN_BASE_URL"
+      ]
+    },
+    "muse-glimmer-30b-runpod": {
+      "kind": "native",
+      "label": "Muse Glimmer 30B (RunPod self-hosted)",
+      "short_label": "Glimmer 30B",
+      "title": "Muse Glimmer 30B (AWQ INT4) served by vLLM on our own RunPod GPU. Needs RUNPOD_GLIMMER_BASE_URL on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "RUNPOD_GLIMMER_BASE_URL"
+      ]
+    },
+    "nemotron-lightning-30b-runpod": {
+      "kind": "native",
+      "label": "Nemotron 3.5 Lightning 30B (RunPod self-hosted)",
+      "short_label": "Nemotron 30B",
+      "title": "NVIDIA Nemotron 3.5 Lightning 30B-A3B (NVFP4) served by vLLM on our own RunPod GPU, 131k context. Needs RUNPOD_NEMOTRON_BASE_URL on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "RUNPOD_NEMOTRON_BASE_URL"
+      ]
+    },
+    "nemotron-lightning-30b-fireworks": {
+      "kind": "native",
+      "label": "Nemotron 3.5 Lightning 30B (Fireworks)",
+      "short_label": "Nemotron FW",
+      "title": "NVIDIA Nemotron 3.5 Lightning 30B-A3B on Fireworks serverless — same model as the RunPod entry, no pod to keep alive. Needs FIREWORKS_API_KEY (or FIREWORKS_DEEPSEEK_API_KEY) on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": false,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "FIREWORKS_API_KEY",
+        "FIREWORKS_DEEPSEEK_API_KEY"
+      ]
+    },
+    "claude-haiku-5.5": {
+      "kind": "native",
+      "label": "Claude Haiku 5.5",
+      "short_label": "Haiku 5.5",
+      "title": "Anthropic's Claude Haiku 5.5 — fast and cheap, 1M context, reads images and PDFs. Needs ANTHROPIC_API_KEY on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "ANTHROPIC_API_KEY"
+      ]
+    },
+    "claude-haiku-5.5-bedrock": {
+      "kind": "bedrock-converse",
+      "label": "Claude Haiku 5.5 (AWS Bedrock)",
+      "short_label": "Haiku 5.5 AWS",
+      "title": "Claude Haiku 5.5 served from this workspace's own AWS account (Bedrock). Reads images. Available only on boxes set up for AWS.",
+      "menu": true,
+      "model_id": "us.anthropic.claude-haiku-5-5",
+      "id_env": "BEDROCK_HAIKU_5_5_MODEL_ID",
+      "family": "anthropic",
+      "request_fields": {
+        "thinking": {
+          "type": "adaptive"
+        }
+      },
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": true,
+      "notes": "Proven on Lim and Lim prod 2026-11-12 (Converse) with the us. profile id. PDF off: our Anthropic-shaped PDF block is untested on Converse."
+    },
+    "claude-opus-5.5-bedrock": {
+      "kind": "bedrock-converse",
+      "label": "Claude Opus 5.5 (AWS Bedrock)",
+      "short_label": "Opus 5.5 AWS",
+      "model_id": "us.anthropic.claude-opus-5-5",
+      "id_env": "BEDROCK_OPUS_5_5_MODEL_ID",
+      "family": "anthropic",
+      "request_fields": {
+        "thinking": {
+          "type": "adaptive"
+        }
+      },
+      "capabilities": {
+        "images": true,
+        "video": false,
+        "pdf": false
+      },
+      "zdr": true,
+      "notes": "Answered on the U of U server 2026-12-14. Thinking is always on (adaptive); a budget is a 400."
+    },
+    "claude-sonnet-5.5-bedrock": {
+      "kind": "bedrock-converse",
+      "label": "Claude Sonnet 5.5 (AWS Bedrock)",
+      "short_label": "Sonnet 5.5 AWS",
+      "model_id": "us.anthropic.claude-sonnet-5-5",
+      "id_env": "BEDROCK_SONNET_5_5_MODEL_ID",
+      "family": "anthropic",
+      "request_fields": {
+        "thinking": {
+          "type": "adaptive"
+        }
+      },
+      "capabilities": {
+        "images": true,
+        "video": false,
+        "pdf": false
+      },
+      "zdr": true,
+      "enabled": false,
+      "notes": "Did NOT answer on the U of U server 2026-12-14. Off until a live call succeeds; enable in .leonardo/models.json."
+    },
+    "gpt-6-luna-bedrock": {
+      "kind": "bedrock-converse",
+      "label": "GPT-6 Luna (AWS Bedrock)",
+      "short_label": "GPT-6 Luna AWS",
+      "model_id": "openai.gpt-6-luna",
+      "id_env": "BEDROCK_GPT_6_LUNA_MODEL_ID",
+      "family": "openai",
+      "request_fields": {},
+      "capabilities": {
+        "images": false,
+        "video": false,
+        "pdf": false
+      },
+      "zdr": true,
+      "notes": "On-demand id, ACTIVE in us-west-2 on 2026-12-14. Bedrock lists TEXT+IMAGE input; images stay off until an image turn is proven through Converse. Never send document blocks (refused). Verified by request shape only from the dev box."
+    },
+    "gpt-6.1-terra-bedrock": {
+      "kind": "bedrock-converse",
+      "label": "GPT-6.1 Terra (AWS Bedrock)",
+      "short_label": "GPT-6.1 Terra AWS",
+      "model_id": "openai.gpt-6.1-terra",
+      "id_env": "BEDROCK_GPT_6_1_TERRA_MODEL_ID",
+      "family": "openai",
+      "request_fields": {},
+      "capabilities": {
+        "images": false,
+        "video": false,
+        "pdf": false
+      },
+      "zdr": true,
+      "notes": "ACTIVE in us-west-2 on 2026-12-14. Text only until verified live. Verified by request shape only from the dev box."
+    },
+    "muse-spark-1.2-contributor": {
+      "kind": "native",
+      "label": "Muse Spark 1.2 (Contributor)",
+      "short_label": "Muse 1.2",
+      "title": "Contributor tier: Meta may use these prompts and completions to train future models.",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": true
+      },
+      "zdr": false,
+      "api_key_env": [
+        "META_API_KEY",
+        "MODEL_API_KEY"
+      ]
+    },
+    "muse-spark-1.3-contributor": {
+      "kind": "native",
+      "label": "Muse Spark 1.3 (Contributor)",
+      "short_label": "Muse 1.3",
+      "title": "Meta's Muse Spark 1.3 (2026-09-02) — stronger agentic and coding work, ~20% fewer tool calls and ~25% fewer tokens than 1.2, 1M context. Contributor tier: Meta may use these prompts and completions to train future models. Needs META_API_KEY on this box.",
+      "menu": true,
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": true
+      },
+      "zdr": false,
+      "api_key_env": [
+        "META_API_KEY",
+        "MODEL_API_KEY"
+      ]
+    },
+    "claude-4.5-haiku": {
+      "kind": "native",
+      "label": "Claude 4.5 Haiku",
+      "short_label": "Claude 4.5 Haiku",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "ANTHROPIC_API_KEY"
+      ]
+    },
+    "claude-4.5-sonnet": {
+      "kind": "native",
+      "label": "Claude 4.5 Sonnet",
+      "short_label": "Claude 4.5 Sonnet",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "ANTHROPIC_API_KEY"
+      ]
+    },
+    "claude-opus-4": {
+      "kind": "native",
+      "label": "claude-opus-4",
+      "short_label": "claude-opus-4",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": false
+      },
+      "zdr": false
+    },
+    "claude-sonnet-4": {
+      "kind": "native",
+      "label": "claude-sonnet-4",
+      "short_label": "claude-sonnet-4",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": false
+      },
+      "zdr": false
+    },
+    "gemini-2.5-flash": {
+      "kind": "native",
+      "label": "gemini-2.5-flash",
+      "short_label": "gemini-2.5-flash",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": true
+      },
+      "zdr": false
+    },
+    "gemini-2.5-pro": {
+      "kind": "native",
+      "label": "gemini-2.5-pro",
+      "short_label": "gemini-2.5-pro",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": true
+      },
+      "zdr": false
+    },
+    "gemini-3-flash": {
+      "kind": "native",
+      "label": "Gemini 3 Flash",
+      "short_label": "Gemini 3 Flash",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": true
+      },
+      "zdr": false,
+      "api_key_env": [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY"
+      ]
+    },
+    "gemini-3-pro": {
+      "kind": "native",
+      "label": "Gemini 3 Pro",
+      "short_label": "Gemini 3 Pro",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": true
+      },
+      "zdr": false,
+      "api_key_env": [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY"
+      ]
+    },
+    "gemini-3.1-flash-lite": {
+      "kind": "native",
+      "label": "gemini-3.1-flash-lite",
+      "short_label": "gemini-3.1-flash-lite",
+      "capabilities": {
+        "images": true,
+        "pdf": true,
+        "video": true
+      },
+      "zdr": false,
+      "api_key_env": [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY"
+      ]
+    },
+    "gpt-4o": {
+      "kind": "native",
+      "label": "gpt-4o",
+      "short_label": "gpt-4o",
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false
+    },
+    "gpt-4o-mini": {
+      "kind": "native",
+      "label": "gpt-4o-mini",
+      "short_label": "gpt-4o-mini",
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false
+    },
+    "gpt-5-codex": {
+      "kind": "native",
+      "label": "GPT-5 Codex",
+      "short_label": "GPT-5 Codex",
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "gpt-5-mini": {
+      "kind": "native",
+      "label": "GPT-5 Mini",
+      "short_label": "GPT-5 Mini",
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "gpt-5-nano": {
+      "kind": "native",
+      "label": "gpt-5-nano",
+      "short_label": "gpt-5-nano",
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "gpt-5.4-nano": {
+      "kind": "native",
+      "label": "gpt-5.4-nano",
+      "short_label": "gpt-5.4-nano",
+      "capabilities": {
+        "images": true,
+        "pdf": false,
+        "video": false
+      },
+      "zdr": false,
+      "api_key_env": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "deepseek-flash-0731-relace": {
+      "kind": "openai-compatible",
+      "label": "DeepSeek V4 Flash 0731 (Relace fp4)",
+      "short_label": "DS 0731 Relace",
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "provider": {
+        "order": [
+          "relace/fp4"
+        ],
+        "allow_fallbacks": false
+      },
+      "capabilities": {
+        "images": false,
+        "video": false,
+        "pdf": false
+      },
+      "zdr": false,
+      "notes": "OpenRouter. One provider pinned, fallbacks off: price + per-replica prompt caching. 12/12 tool choice. See docs/dev/model_registry.md."
+    },
+    "deepseek-flash-0731-digitalocean": {
+      "kind": "openai-compatible",
+      "label": "DeepSeek V4 Flash 0731 (DigitalOcean)",
+      "short_label": "DS 0731 DO",
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "provider": {
+        "order": [
+          "digitalocean"
+        ],
+        "allow_fallbacks": false
+      },
+      "capabilities": {
+        "images": false,
+        "video": false,
+        "pdf": false
+      },
+      "zdr": false,
+      "notes": "TOOL CALLING IS UNRELIABLE HERE (invented tool names in 4/9 turns, 2026-08-26). Re-measure before pointing a Leo box at it. See docs/dev/model_registry.md."
+    },
+    "glm-5.3-flash-zai": {
+      "kind": "openai-compatible",
+      "label": "GLM 5.3 Flash (Z.AI fp8)",
+      "short_label": "GLM 5.3F",
+      "model": "z-ai/glm-5.3-flash",
+      "provider": {
+        "order": [
+          "z-ai/fp8"
+        ],
+        "allow_fallbacks": false
+      },
+      "capabilities": {
+        "images": true,
+        "video": false,
+        "pdf": false
+      },
+      "zdr": false,
+      "notes": "12/12 tool choice, ~7s/turn, strong prompt caching. First-party CHINESE host; US hosts exist at 2x price. Images measured with a 256x256 PNG. See docs/dev/model_registry.md."
+    }
+  }
+}

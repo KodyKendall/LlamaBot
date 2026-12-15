@@ -95,6 +95,8 @@ from app.agents.leonardo.llm_factory import (
 )
 from app.agents.leonardo.openrouter_models import (
     API_KEY_ENV as OPENROUTER_API_KEY_ENV,
+    FALLBACK_ORDER,
+    entry_has_credentials,
     get_openrouter_model,
     is_openrouter_model,
     openrouter_models,
@@ -348,41 +350,10 @@ def canonical_model_name(model_name: str) -> str:
 # Known frontend model names in preference order. Used only to choose a concrete
 # fallback when the requested model is disabled; an allow-list may legitimately
 # name models outside this set.
-_KNOWN_MODELS = [
-    "deepseek-v4-flash",
-    "deepseek-v4.1-flash",
-    "deepseek-v4-pro",
-    "deepseek-v4-flash-vision-exp",
-    "deepseek-v4-flash-gmi",
-    "deepseek-v4-flash-fireworks",
-    "deepseek-v4.1-flash-fireworks",
-    "claude-4.5-sonnet",
-    "claude-4.5-haiku",
-    "claude-haiku-5.5",
-    "claude-haiku-5.5-bedrock",
-    "gpt-5-codex",
-    "gpt-5-mini",
-    "gpt-5-nano",
-    "gpt-5.4-nano",
-    "gpt-6-luna",
-    # Models on the signed-in user's ChatGPT plan (see llm_factory's
-    # _CHATGPT_SUBSCRIPTION_MODELS). Listed AFTER the API-key entries so
-    # enabled_default_model() never picks a model that needs a user credential.
-    "gpt-6-luna-chatgpt",
-    "gpt-6-sol-chatgpt",
-    "gpt-6-astra-chatgpt",
-    "gemini-3-flash",
-    "gemini-3-pro",
-    "gemini-3.1-flash-lite",
-    "qwen3.7-plus",
-    "qwen3.8-27b-hetzner",
-    "qwen3-8b-runpod",
-    "muse-glimmer-30b-runpod",
-    "nemotron-lightning-30b-runpod",
-    "nemotron-lightning-30b-fireworks",
-    "muse-spark-1.2-contributor",
-    "muse-spark-1.3-contributor",
-]
+# Read from model_registry.json ("fallback_order") since LP-66. Models on the
+# signed-in user's ChatGPT plan stay AFTER the API-key entries there, so
+# enabled_default_model() never picks a model that needs a user credential.
+_KNOWN_MODELS = list(FALLBACK_ORDER)
 
 
 def _registry_entry_has_key(name: str) -> bool:
@@ -396,7 +367,7 @@ def _registry_entry_has_key(name: str) -> bool:
     entry = get_openrouter_model(name)
     if entry is None:
         return False
-    return any(os.getenv(var, "").strip() for var in entry["api_key_env"])
+    return entry_has_credentials(entry)
 
 
 def known_models() -> list:

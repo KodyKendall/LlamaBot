@@ -106,6 +106,8 @@ def test_every_compiled_in_entry_pins_a_provider():
     endpoints for its model — the exact failure the registry exists to prevent,
     and invisible until a bill arrives."""
     for name, entry in registry.openrouter_models().items():
+        if entry["kind"] != registry.KIND_OPENAI_COMPATIBLE:
+            continue  # Bedrock entries have no gateway to load-balance across
         provider = entry.get("extra_body", {}).get("provider")
         assert provider and provider.get("order"), f"{name} does not pin an endpoint"
 

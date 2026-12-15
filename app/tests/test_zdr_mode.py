@@ -186,7 +186,10 @@ def test_no_compliant_model_in_the_allowed_list_refuses_the_turn():
 def test_config_registered_entry_is_never_compliant(monkeypatch):
     from app.agents.leonardo import openrouter_models
 
-    monkeypatch.setattr(openrouter_models, "is_openrouter_model", lambda n: n == ALLOWED)
+    # A gateway entry shadowing a compliant compiled name: config cannot vouch
+    # for its retention terms, so the registry sets zdr False (LP-66).
+    monkeypatch.setattr(openrouter_models, "get_openrouter_model",
+                        lambda n: {"kind": "openai-compatible", "zdr": False} if n == ALLOWED else None)
     assert not zdr.is_zdr_compliant(ALLOWED)
 
 
@@ -199,13 +202,18 @@ def test_chatgpt_client_is_never_built_under_zdr(monkeypatch):
     assert llm_factory._chatgpt_subscription_client("gpt-6-luna-chatgpt") is None
 
 
+BEDROCK_ZDR = ("claude-haiku-5.5-bedrock", "claude-opus-5.5-bedrock", "claude-sonnet-5.5-bedrock",
+               "gpt-6-luna-bedrock", "gpt-6.1-terra-bedrock")
+
+
 def test_every_compiled_model_declares_zdr_compliance_explicitly():
     assert set(ZDR_COMPLIANT) == set(MODEL_CAPABILITIES)
     assert set(model_policy._KNOWN_MODELS) <= set(ZDR_COMPLIANT)
     assert all(isinstance(v, bool) for v in ZDR_COMPLIANT.values())
-    # LP-29 added Bedrock Haiku (traffic stays in the box's own AWS account).
+    # LP-29 added Bedrock Haiku, LP-66 the other Bedrock entries (traffic stays
+    # in the box's own AWS account).
     assert sorted(m for m, ok in ZDR_COMPLIANT.items() if ok) == sorted(
-        [ALLOWED, "claude-haiku-5.5-bedrock"])
+        [ALLOWED, *BEDROCK_ZDR])
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +345,8 @@ def test_report_health_payload_carries_the_zdr_attestation(monkeypatch):
     assert captured["payload"]["zdr"] == {
         "enforced": True,
         "allowed_models": [ALLOWED],
-        "compliant_models": sorted([ALLOWED, "claude-haiku-5.5-bedrock"]),
+        # Sonnet on Bedrock ships switched off, so it is not compliant (LP-66).
+        "compliant_models": sorted([ALLOWED, *(m for m in BEDROCK_ZDR if m != "claude-sonnet-5.5-bedrock")]),
         "tracing": "off",
         "web_search": "off",
         "sensitive_data_counts": {},

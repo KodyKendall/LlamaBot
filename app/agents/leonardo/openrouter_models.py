@@ -50,6 +50,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -84,116 +85,65 @@ API_KEY_ENV = "OPENROUTER_API_KEY"
 OVERLAY_PATH_ENV = "OPENROUTER_MODELS_CONFIG"
 DEFAULT_OVERLAY_PATH = ".leonardo/openrouter_models.json"
 
+# LP-66: the box's model registry file. Same folder, same owner (the operator,
+# or on an institutional server the server's own deploy), any provider kind.
+# Read AFTER the legacy file above, so it wins on a name collision.
+REGISTRY_PATH_ENV = "MODEL_REGISTRY_CONFIG"
+DEFAULT_REGISTRY_PATH = ".leonardo/models.json"
+
 # Capability defaults for an entry that declares none. Text-only on purpose —
 # the opposite of get_model_capabilities' permissive unknown-model default,
 # because here we are reading a config file the operator just wrote: guessing
 # "probably multimodal" would offer an image upload that 400s at the provider.
 _DEFAULT_CAPABILITIES = {"images": False, "video": False, "pdf": False}
 
-# Compiled-in base entries. Deliberately small: endpoints we have actually
-# smoke-tested (tool calling + reasoning + streaming through the pin), not a
-# catalogue of the 28 that exist. Everything else belongs in the overlay.
+# The built-in registry (LP-66). Every model the image knows about lives in
+# model_registry.json, not in code: the menu, labels, capabilities, ZDR flags,
+# key env names and the fallback order are all read from it.
 #
-# Both cost nothing on a box without an OPENROUTER_API_KEY: policy step 2b gates
-# registration on the key, so a fleet box never grows a dropdown option it
-# cannot run.
+# Two families of entry share the file:
+#
+#   * CONFIG kinds (``openai-compatible``, ``bedrock-converse``): the client is
+#     built from the entry alone, so a new model on one of these kinds is a data
+#     change. These are what :func:`openrouter_models` returns, and what a box
+#     file or the mothership may add, change or switch off.
+#   * NATIVE kinds (``native``, ``chatgpt-plan``): models with a hand-written
+#     client branch in llm_factory (provider quirks). The file still owns their
+#     metadata; only built-in entries may use these kinds.
+#
+# The OpenRouter base entries are deliberately few: endpoints actually measured
+# for tool calling + reasoning + streaming (their measurements are in
+# docs/dev/model_registry.md). They cost nothing on a box without an
+# OPENROUTER_API_KEY: policy step 2b gates registration on the key.
+BUILTIN_PATH = Path(__file__).with_name("model_registry.json")
+
+KIND_OPENAI_COMPATIBLE = "openai-compatible"
+KIND_BEDROCK = "bedrock-converse"
+CONFIG_KINDS = (KIND_OPENAI_COMPATIBLE, KIND_BEDROCK)
+NATIVE_KINDS = ("native", "chatgpt-plan")
+
+#: Where an entry came from, for the settings view and the ZDR rule.
+SOURCE_BUILTIN, SOURCE_BOX, SOURCE_MOTHERSHIP = "builtin", "box", "mothership"
+
+
+def _load_builtin() -> dict:
+    """The shipped registry document. A broken built-in file is a build error."""
+    with BUILTIN_PATH.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+_BUILTIN_DOC = _load_builtin()
+
+#: Every built-in entry, any kind, in menu order (raw, as written in the file).
+BUILTIN_MODELS: dict = dict(_BUILTIN_DOC["models"])
+
+#: Model names in fallback preference order (model_policy._KNOWN_MODELS).
+FALLBACK_ORDER: list = list(_BUILTIN_DOC["fallback_order"])
+
+#: The built-in CONFIG-kind entries: the first layer of :func:`openrouter_models`.
 _BASE_MODELS = {
-    "deepseek-flash-0731-relace": {
-        "label": "DeepSeek V4 Flash 0731 (Relace fp4)",
-        "short_label": "DS 0731 Relace",
-        "model": "deepseek/deepseek-v4-flash-0731",
-        # Pin ONE provider endpoint with fallbacks off. Without this, OpenRouter
-        # load-balances across all 28 endpoints for this model, and the whole
-        # reason to pick relace/fp4 ($0.04/$0.08 per M, vs $0.22/$0.66 at
-        # DeepSeek direct) evaporates on the first silent reroute. It also keeps
-        # prompt caching meaningful: cache hit rate is per-replica, so a request
-        # that lands on a different provider each turn caches nothing.
-        #
-        # allow_fallbacks:false means a Relace outage is a FAILED TURN, not a
-        # silent switch to a pricier endpoint. That is the intended trade —
-        # flip it to true in the overlay if a box would rather pay than fail.
-        "provider": {"order": ["relace/fp4"], "allow_fallbacks": False},
-        "capabilities": {"images": False, "video": False, "pdf": False},
-    },
-    "deepseek-flash-0731-digitalocean": {
-        "label": "DeepSeek V4 Flash 0731 (DigitalOcean)",
-        "short_label": "DS 0731 DO",
-        "model": "deepseek/deepseek-v4-flash-0731",
-        # Same weights as the Relace entry above, different host. Costs more
-        # ($0.08/$0.252 per M vs $0.04/$0.08) and buys two things:
-        #
-        #   * Uptime. 99.06% vs 97.94% over the last day when this was added.
-        #     With allow_fallbacks off, a provider's downtime is our failed turn.
-        #   * A named US host. Routing already adds OpenRouter as a processor;
-        #     DigitalOcean is at least a jurisdiction we can point at, which is
-        #     the same reasoning that moved deepseek-v4-flash to Fireworks.
-        #
-        # !! TOOL CALLING IS UNRELIABLE HERE — do not point a Leo box at this
-        # without re-measuring. A single probe passes (it returns a valid
-        # tool_call), which is exactly why this needs the warning: the problem
-        # only shows up at volume. Measured against the real 22.8k-token
-        # RAILS_AGENT_PROMPT with the real tool set, 2026-08-26:
-        #
-        #   * invented tool names that were never bound — `Read`,
-        #     `exec_command`, `list_files`, `exec` — in 4 of 9 sequential turns,
-        #   * one turn emitted its raw tool-call template as PLAIN TEXT
-        #     (`<|DSML|...:invoke name="grep">`) instead of a structured call,
-        #     which points at a broken tool-call parser on the serving side —
-        #     the same class of defect as a vLLM missing --tool-call-parser,
-        #   * ~9s/turn, vs 1.6s on the Relace entry above.
-        #
-        # By contrast the fp4 Relace entry scored 12/12 correct tool choice with
-        # zero invented names, so this is NOT a quantization story — quantization
-        # is unreported here and fp4 there. It is how this host serves the model.
-        #
-        # Kept registered because an operator asked for it and it is a valid
-        # choice for non-tool-calling use; flip "enabled": false in the overlay,
-        # or DISABLED_MODELS, to take it off the dropdown.
-        #
-        # Quantization is reported "unknown", which is NOT a claim of higher
-        # precision — 10 of this model's 29 endpoints report "unknown",
-        # DeepSeek's own first-party endpoint and Fireworks among them. It may
-        # well be fp4 like Relace. The field is unreported metadata, so it is not
-        # a reason to prefer this endpoint; judge both on behavior.
-        "provider": {"order": ["digitalocean"], "allow_fallbacks": False},
-        "capabilities": {"images": False, "video": False, "pdf": False},
-    },
-    "glm-5.3-flash-zai": {
-        "label": "GLM 5.3 Flash (Z.AI fp8)",
-        "short_label": "GLM 5.3F",
-        "model": "z-ai/glm-5.3-flash",
-        # First non-DeepSeek endpoint to earn a compiled-in slot, and the first
-        # to match Relace on the measurement that actually matters. Probed
-        # 2026-08-27 against the real 22.8k-token RAILS_AGENT_PROMPT with the
-        # real tool set, 12 turns:
-        #
-        #   * 12/12 correct tool choice, 0 invented tool names, 0 raw-template
-        #     leaks, 12/12 well-formed args, 12/12 second hops. (One second hop
-        #     returned empty on a first run and not on a re-run — a flake, not a
-        #     pattern, but it is the only blemish in 24 observed.)
-        #   * reasoning_content populated on all 12; streams as deltas.
-        #   * ~7s/turn. That is the trade — Relace is 1.6s. It is a reasoning
-        #     model and the time is thinking, not a sick endpoint, but a latency-
-        #     sensitive box should still prefer Relace.
-        #
-        # Prompt caching is the reason to want this one: 22,208 of 22,250 input
-        # tokens came back as cache reads, at $0.015/M cached vs $0.075/M fresh.
-        # Per-replica as always, which is what the provider pin protects.
-        #
-        # Pinned to Z.AI's own fp8 endpoint at the operator's explicit choice.
-        # Note what that means: this is a first-party CHINESE host, and the move
-        # of deepseek-v4-flash to Fireworks was made on jurisdiction grounds.
-        # US-hosted alternatives for the same weights exist at 2x the token price
-        # (baseten/fp8 and cloudflare, both $0.15/$0.50, 100%/99.9% uptime) —
-        # swap the `order` below in the overlay to move without a rebuild.
-        "provider": {"order": ["z-ai/fp8"], "allow_fallbacks": False},
-        # images: MEASURED, not read off the model card — a 256x256 PNG is
-        # described correctly through the pin, via data-URL or bare base64.
-        # Beware the probe trap: an 8x8 PNG is rejected with `400 code 1210
-        # 图片输入格式/解析错误`, which reads exactly like "no vision path".
-        # video: the model card claims it; untested here, so it stays off.
-        "capabilities": {"images": True, "video": False, "pdf": False},
-    },
+    name: raw for name, raw in BUILTIN_MODELS.items()
+    if raw.get("kind", KIND_OPENAI_COMPATIBLE) in CONFIG_KINDS
 }
 
 
@@ -366,9 +316,16 @@ def _overlay_path() -> Path:
     return Path(DEFAULT_OVERLAY_PATH)
 
 
-def _read_overlay_doc() -> dict:
-    """The whole overlay document. Fail-open to ``{}`` on any problem."""
-    path = _overlay_path()
+def box_registry_path() -> Path:
+    """The box's own registry file (``.leonardo/models.json``), existing or not."""
+    explicit = os.getenv(REGISTRY_PATH_ENV)
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path(DEFAULT_REGISTRY_PATH)
+
+
+def _read_json_doc(path: Path) -> dict:
+    """One operator file as a dict. Fail-open to ``{}`` on any problem."""
     try:
         with path.open("r", encoding="utf-8") as f:
             data = json.load(f)
@@ -378,6 +335,27 @@ def _read_overlay_doc() -> dict:
         logger.warning("Could not read model registry overlay %s: %s", path, e)
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _read_overlay_doc() -> dict:
+    """The operator overlay: the legacy OpenRouter file, then ``models.json``.
+
+    Both are host-mounted and operator-owned, so they are one layer. ``models``
+    and ``key_hosts`` are merged, the newer file winning on a name collision.
+    """
+    merged: dict = {}
+    for path in (_overlay_path(), box_registry_path()):
+        data = _read_json_doc(path)
+        for key, value in data.items():
+            if key in ("models", "key_hosts") and isinstance(value, dict) \
+                    and isinstance(merged.get(key), dict):
+                merged[key] = {**merged[key], **value}
+            else:
+                if key in ("models", "key_hosts") and value is not None and not isinstance(value, dict):
+                    logger.warning("%s: '%s' is not an object; ignoring it", path, key)
+                    continue
+                merged[key] = value
+    return merged
 
 
 def _overlay_key_hosts() -> dict:
@@ -433,7 +411,152 @@ def _read_overlay() -> dict:
     return models
 
 
-def _normalize(name: str, raw: dict) -> Optional[dict]:
+#: Fields that would put a secret IN the registry. An entry names the env var
+#: that holds its key (``api_key_env``); it never carries the value. Matched
+#: case-insensitively.
+_SECRET_FIELDS = frozenset({
+    "api_key", "apikey", "key", "secret", "token", "password", "access_token",
+    "aws_access_key_id", "aws_secret_access_key", "aws_session_token",
+})
+
+#: A Bedrock entry's model-id override must be a variable of this shape, so an
+#: entry cannot read an arbitrary secret on the box into a request.
+_BEDROCK_ID_ENV = re.compile(r"^BEDROCK_[A-Z0-9_]+_MODEL_ID$")
+
+#: Bedrock Converse "provider" values langchain-aws understands for the
+#: model families we serve.
+_BEDROCK_FAMILIES = ("anthropic", "openai", "amazon", "meta", "mistral", "deepseek")
+
+
+def _kind_of(raw: dict) -> object:
+    kind = raw.get("kind")
+    if kind is None and isinstance(raw.get("provider"), str):
+        kind = raw["provider"]  # the ticket's spelling; a dict "provider" is OpenRouter routing
+    return kind if kind is not None else KIND_OPENAI_COMPATIBLE
+
+
+def validate_entry(name: str, raw, *, source: str = SOURCE_BOX) -> list:
+    """Every reason ``raw`` cannot be registered, as sentences. Empty = valid.
+
+    The settings UI shows these; :func:`_normalize` logs them. Never echoes a
+    field VALUE, because the value of a misplaced secret field is the secret.
+    """
+    if not isinstance(raw, dict):
+        return [f"Model {name!r} must be an object."]
+    errors = []
+    secret_fields = sorted(k for k in raw if isinstance(k, str) and k.lower() in _SECRET_FIELDS)
+    if secret_fields:
+        errors.append(
+            f"Model {name!r} holds a secret in {', '.join(secret_fields)}. Put the key in the "
+            "box's .env and name the variable with \"api_key_env\" instead."
+        )
+    kind = _kind_of(raw)
+    if kind in NATIVE_KINDS and source != SOURCE_BUILTIN:
+        errors.append(f"Model {name!r}: kind {kind!r} is built in and cannot be declared in config.")
+    elif kind not in CONFIG_KINDS and kind not in NATIVE_KINDS:
+        errors.append(
+            f"Model {name!r}: unknown kind {kind!r}; use one of {', '.join(CONFIG_KINDS)}."
+        )
+    elif kind == KIND_BEDROCK:
+        model_id = raw.get("model_id")
+        if not isinstance(model_id, str) or not model_id.strip():
+            errors.append(f"Model {name!r} has no \"model_id\" (the Bedrock model or profile id).")
+        id_env = raw.get("id_env")
+        if id_env is not None and not (isinstance(id_env, str) and _BEDROCK_ID_ENV.match(id_env)):
+            errors.append(
+                f"Model {name!r}: \"id_env\" must look like BEDROCK_<NAME>_MODEL_ID."
+            )
+        family = raw.get("family", "anthropic")
+        if family not in _BEDROCK_FAMILIES:
+            errors.append(f"Model {name!r}: unknown Bedrock family {family!r}.")
+        if raw.get("request_fields") is not None and not isinstance(raw.get("request_fields"), dict):
+            errors.append(f"Model {name!r}: \"request_fields\" must be an object.")
+    elif kind == KIND_OPENAI_COMPATIBLE:
+        model_id = raw.get("model")
+        if not isinstance(model_id, str) or not model_id.strip():
+            errors.append(f"Model {name!r} has no \"model\" (the provider's model id).")
+    return errors
+
+
+def _common_fields(name: str, raw: dict, kind: str, source: str) -> dict:
+    """Metadata every config-kind entry carries, whatever builds its client."""
+    caps = raw.get("capabilities")
+    capabilities = dict(_DEFAULT_CAPABILITIES)
+    if isinstance(caps, dict):
+        for key in _DEFAULT_CAPABILITIES:
+            if key in caps:
+                capabilities[key] = bool(caps[key])
+
+    claims_zdr = raw.get("zdr") is True
+    # ZDR is a property of WHERE the traffic goes. Config can vouch for that
+    # only on Bedrock, where it stays in the box's own AWS account. A gateway
+    # entry from a box file or a push is never ZDR, whatever it says: it can
+    # point anywhere, and can shadow a compiled name that IS on an allow-list.
+    # The policy allow-list (zdr.permitted_models) still gates every entry.
+    zdr_ok = claims_zdr and (source == SOURCE_BUILTIN or kind == KIND_BEDROCK)
+    if claims_zdr and not zdr_ok:
+        _report_once(
+            ("zdr", name, source), logger.warning,
+            "Model %r from %s claims zdr:true; only Bedrock entries may, ignoring it.",
+            name, source,
+        )
+    entry = {
+        "kind": kind,
+        "source": source,
+        "label": str(raw.get("label") or name),
+        "short_label": str(raw.get("short_label") or raw.get("label") or name),
+        "capabilities": capabilities,
+        "enabled": raw.get("enabled", True) is not False,
+        "zdr": zdr_ok,
+    }
+    for optional in ("title", "notes"):
+        if isinstance(raw.get(optional), str) and raw[optional].strip():
+            entry[optional] = raw[optional]
+    if raw.get("menu") is True:
+        entry["menu"] = True
+    return entry
+
+
+def _normalize_bedrock(name: str, raw: dict, source: str) -> dict:
+    family = raw.get("family", "anthropic")
+    request_fields = dict(raw.get("request_fields") or {})
+    if family != "anthropic":
+        # Claude's thinking switch means nothing to (or 400s on) other families.
+        request_fields.pop("thinking", None)
+    entry = _common_fields(name, raw, KIND_BEDROCK, source)
+    entry.update({
+        "model_id": raw["model_id"].strip(),
+        "id_env": raw.get("id_env"),
+        "family": family,
+        "request_fields": request_fields,
+        # No key: Bedrock authenticates with the instance role only (bedrock.py).
+        "api_key_env": (),
+        "api_base": None,
+    })
+    return entry
+
+
+def _normalize(name: str, raw: dict, source: str = SOURCE_BUILTIN) -> Optional[dict]:
+    """Validate one entry of any config kind, or None (logged) if unusable."""
+    errors = validate_entry(name, raw, source=source)
+    if errors:
+        _report_once(("invalid", name, source, tuple(errors)), logger.error,
+                     "Model registry (%s): %s Skipping it.", source, " ".join(errors))
+        return None
+    kind = _kind_of(raw)
+    if kind in NATIVE_KINDS:
+        return None  # built-in metadata only; llm_factory builds these
+    if kind == KIND_BEDROCK:
+        return _normalize_bedrock(name, raw, source)
+    entry = _normalize_openai_compatible(name, raw)
+    if entry is None:
+        return None
+    common = _common_fields(name, raw, KIND_OPENAI_COMPATIBLE, source)
+    entry.update({k: common[k] for k in ("kind", "source", "zdr", "title", "notes", "menu") if k in common})
+    return entry
+
+
+def _normalize_openai_compatible(name: str, raw: dict) -> Optional[dict]:
     """Validate one entry and fill in its defaults, or None if unusable.
 
     The only hard requirement is ``model`` — the OpenRouter model id. An entry
@@ -602,15 +725,44 @@ def openrouter_models() -> dict:
     the lease tick), and caching would mean a container restart to try a
     different endpoint.
     """
+    return {name: e for name, e in registry_entries().items() if e["enabled"]}
+
+
+def _is_patch(raw) -> bool:
+    """A partial entry (no model id) that adjusts the same name in a lower layer.
+
+    ``{"claude-sonnet-5.5-bedrock": {"enabled": true}}`` in a box file switches on
+    the built-in entry without repeating it. A COMPLETE entry still replaces the
+    lower one outright, as before 0.7.26.
+    """
+    return isinstance(raw, dict) and "model" not in raw and "model_id" not in raw
+
+
+def registry_entries() -> dict:
+    """Every config-kind entry after merging, switched-off ones included.
+
+    For the settings view and for callers that must tell "switched off" from
+    "unknown". Most callers want :func:`openrouter_models`.
+    """
+    raw_merged: dict = {}
     merged: dict = {}
-    for source in (_BASE_MODELS, _read_overlay(), _read_pushed()):
-        for name, raw in source.items():
+    layers = (
+        (SOURCE_BUILTIN, _BASE_MODELS),
+        (SOURCE_BOX, _read_overlay()),
+        (SOURCE_MOTHERSHIP, _read_pushed()),
+    )
+    for source, layer in layers:
+        for name, raw in layer.items():
             if not isinstance(name, str) or not name.strip():
                 continue
-            entry = _normalize(name.strip(), raw)
+            name = name.strip()
+            if name in raw_merged and _is_patch(raw):
+                raw = {**raw_merged[name], **raw}
+            entry = _normalize(name, raw, source)
             if entry is not None:
-                merged[name.strip()] = entry
-    return {name: e for name, e in merged.items() if e["enabled"]}
+                raw_merged[name] = raw
+                merged[name] = entry
+    return merged
 
 
 def get_openrouter_model(name: str) -> Optional[dict]:
@@ -626,3 +778,16 @@ def is_openrouter_model(name: str) -> bool:
 def api_base() -> str:
     """The OpenAI-compatible base URL, overridable for a proxy or a test double."""
     return os.getenv(API_BASE_ENV) or DEFAULT_API_BASE
+
+
+def entry_has_credentials(entry: dict) -> bool:
+    """True if this box can authenticate the entry (cheap; never calls out).
+
+    A Bedrock entry has no key: the box opting in (``BEDROCK_REGION``) is the
+    answer here, and the instance-role probe stays in ``bedrock.available()``.
+    """
+    if entry.get("kind") == KIND_BEDROCK:
+        from app.agents.leonardo import bedrock
+
+        return bool(bedrock.region())
+    return any(os.getenv(var, "").strip() for var in entry.get("api_key_env") or ())

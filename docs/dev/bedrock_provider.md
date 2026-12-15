@@ -23,7 +23,7 @@ so prompts never leave it. Code: `app/agents/leonardo/bedrock.py`.
    Haiku 5.5. Anthropic models need the one-time use-case form.
 4. **Verify the model id.** It could not be checked from the dev box.
    `aws bedrock list-foundation-models --region us-west-2 --by-provider anthropic --query "modelSummaries[?contains(modelId,'haiku')].[modelId,inferenceTypesSupported]"`
-   - If the on-demand id differs from the default (`anthropic.claude-haiku-5-5-v1:0`),
+   - If the on-demand id differs from the default (`us.anthropic.claude-haiku-5-5` since 0.7.26),
      set `BEDROCK_HAIKU_5_5_MODEL_ID`.
    - If only `INFERENCE_PROFILE` is listed, set it to the profile id (`us.anthropic.…`).
 5. **Set `BEDROCK_REGION=us-west-2`** in the box `.env`. This is the opt-in; without it
@@ -58,3 +58,10 @@ foundation-model ARN in every region the profile routes to.
 - The default model id.
 - Adaptive thinking (`additional_model_request_fields.thinking`) accepted through Converse.
 - PDF uploads (kept off).
+
+## Since 0.7.26 (LP-66)
+
+Bedrock models are registry entries (`kind: bedrock-converse`), not code: Haiku, Opus and
+Sonnet 5.5 and GPT-6 Luna / GPT-6.1 Terra ship built in, and a box can add more in
+`.leonardo/models.json`. See [model_registry.md](model_registry.md).
+

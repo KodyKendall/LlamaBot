@@ -3,9 +3,8 @@
 For institutional boxes (University of Utah, us-west-2) whose inference must stay
 inside their AWS account. Structure-only: no test here calls AWS.
 
-GPT-6 Luna is deliberately NOT registered: OpenAI's models on Bedrock are the
-open-weight gpt-oss family only, so there is no Luna to register (and the ticket
-forbids substituting one).
+Since LP-66 (0.7.26) Bedrock models are registry entries (kind bedrock-converse);
+GPT-6 Luna and the other new entries are covered in test_model_registry_lp66.py.
 """
 import sys
 from unittest.mock import MagicMock, patch
@@ -22,7 +21,7 @@ STATIC_KEY_VARS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TO
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for var in (bedrock.REGION_ENV, bedrock.MODELS[HAIKU]["id_env"], *STATIC_KEY_VARS,
+    for var in (bedrock.REGION_ENV, "BEDROCK_HAIKU_5_5_MODEL_ID", *STATIC_KEY_VARS,
                 "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION"):
         monkeypatch.delenv(var, raising=False)
     bedrock.reset_cache()
@@ -35,19 +34,16 @@ def _clean_env(monkeypatch):
 def test_haiku_bedrock_is_registered_everywhere():
     assert HAIKU in MODEL_CAPABILITIES
     assert HAIKU in _KNOWN_MODELS
-    assert f'model_name == "{HAIKU}"' in (
-        __import__("inspect").getsource(llm_factory._build_client)
-    )
+    assert bedrock.is_bedrock_model(HAIKU)
 
 
 def test_haiku_bedrock_reads_images_only():
     assert MODEL_CAPABILITIES[HAIKU] == {"images": True, "video": False, "pdf": False}
 
 
-def test_luna_is_not_registered_on_bedrock():
-    assert "gpt-6-luna-bedrock" not in MODEL_CAPABILITIES
-    assert "gpt-6-luna-bedrock" not in _KNOWN_MODELS
-    assert "gpt-6-luna-bedrock" not in bedrock.MODELS
+def test_luna_is_registered_on_bedrock():
+    """The 0.7.20 claim that Luna is not on Bedrock was wrong (LP-66)."""
+    assert bedrock.is_bedrock_model("gpt-6-luna-bedrock")
 
 
 def test_haiku_bedrock_is_not_the_fleet_default():
@@ -63,20 +59,21 @@ def test_builds_a_converse_client_in_the_configured_region(monkeypatch):
     client = llm_factory._build_client(HAIKU)
 
     assert isinstance(client, ChatBedrockConverse)
-    assert client.model_id == bedrock.MODELS[HAIKU]["default_id"]
+    assert client.model_id == "us.anthropic.claude-haiku-5-5"
     assert client.region_name == "us-west-2"
     assert client.additional_model_request_fields == {"thinking": {"type": "adaptive"}}
 
 
 def test_model_id_is_overridable(monkeypatch):
     monkeypatch.setenv(bedrock.REGION_ENV, "us-west-2")
-    monkeypatch.setenv(bedrock.MODELS[HAIKU]["id_env"], "us.anthropic.claude-haiku-5-5-x:0")
+    monkeypatch.setenv("BEDROCK_HAIKU_5_5_MODEL_ID", "us.anthropic.claude-haiku-5-5-x:0")
 
     assert llm_factory._build_client(HAIKU).model_id == "us.anthropic.claude-haiku-5-5-x:0"
 
 
-def test_default_id_is_regional_not_a_cross_region_profile():
-    assert not bedrock.MODELS[HAIKU]["default_id"].startswith(("us.", "global.", "eu.", "apac."))
+def test_default_id_is_the_proven_us_inference_profile():
+    """Proven on Lim and Lim prod (2026-11-12); the old regional guess was wrong."""
+    assert bedrock.model_id(HAIKU) == "us.anthropic.claude-haiku-5-5"
 
 
 def test_no_anthropic_cache_blocks_go_to_bedrock():

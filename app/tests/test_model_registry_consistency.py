@@ -45,27 +45,27 @@ CHAT_HTML = Path(__file__).resolve().parents[1] / "frontend" / "chat.html"
 
 
 def _dropdown_models() -> list[str]:
-    """Model values offered by the LLM <select> in chat.html.
+    """Model values offered by the LLM <select> on the chat page.
 
-    Scoped to `data-llamabot="model-select"` — the agent-mode select right above it
-    uses the same option markup, and matching both would assert that "engineer" is a
-    registered LLM.
+    Since LP-66 the options are rendered from the model registry into chat.html's
+    LLAMABOT_MODEL_OPTIONS marker, so parse the RENDERED options, still scoped to
+    `data-llamabot="model-select"` (the agent-mode select above uses the same
+    option markup).
     """
-    html = CHAT_HTML.read_text(encoding="utf-8")
+    from app.agents.leonardo.model_registry_views import inject_model_options
+
+    html = inject_model_options(CHAT_HTML.read_text(encoding="utf-8"))
     block = html.split('data-llamabot="model-select"', 1)[1].split("</select>", 1)[0]
-    return re.findall(r'<option value="([^"]+)"', block)
+    return [v for v in re.findall(r'<option value="([^"]+)"', block)]
 
 
 def _api_key_map() -> dict:
-    """The model -> required-env-var map from /api/available-models."""
-    import inspect
+    """The model -> required-env-var map /api/available-models uses (the registry)."""
+    from app.agents.leonardo.model_registry_views import native_key_envs, offered_registry_models
 
-    from app.routers import api
-
-    src = inspect.getsource(api.available_models)
-    # Pull the literal keys out of the model_api_keys dict.
-    body = src.split("model_api_keys = {", 1)[1].split("}", 1)[0]
-    return {m: True for m in re.findall(r'"([^"]+)":', body)}
+    keys = dict(native_key_envs())
+    keys.update({name: True for name in offered_registry_models(bedrock_box=True)})
+    return {m: True for m in keys}
 
 
 def test_dropdown_is_not_empty():
@@ -130,11 +130,16 @@ def test_dropdown_model_builds_a_real_client(model, monkeypatch):
 
     from app.agents.leonardo import llm_factory
 
+    from app.agents.leonardo.openrouter_models import get_openrouter_model
+
     src = _model_dispatch_source(llm_factory)
     # The subscription models are dispatched as a set membership test rather than
     # one `==` branch each, because they share a single credential-backed client.
+    # Config-kind registry entries (LP-66) are built from their data by kind.
+    entry = get_openrouter_model(model)
     dispatched = (
         f'model_name == "{model}"' in src
+        or (entry is not None and '"bedrock-converse"' in src)
         or (
             model in llm_factory._CHATGPT_SUBSCRIPTION_MODELS
             and "_CHATGPT_SUBSCRIPTION_MODELS" in src
@@ -483,9 +488,8 @@ def test_runpod_qwen_availability_is_keyed_on_the_base_url():
 
     from app.routers import api
 
-    src = inspect.getsource(api.available_models)
-    body = src.split("model_api_keys = {", 1)[1].split("}", 1)[0]
-    assert f'"{RUNPOD_QWEN}": "RUNPOD_QWEN_BASE_URL"' in body
+    from app.agents.leonardo.model_registry_views import native_key_envs
+    assert native_key_envs()[RUNPOD_QWEN] == ("RUNPOD_QWEN_BASE_URL",)
 
 
 def test_runpod_qwen_is_known_to_the_policy():
@@ -601,9 +605,8 @@ def test_glimmer_availability_is_keyed_on_the_base_url():
 
     from app.routers import api
 
-    src = inspect.getsource(api.available_models)
-    body = src.split("model_api_keys = {", 1)[1].split("}", 1)[0]
-    assert f'"{GLIMMER}": "RUNPOD_GLIMMER_BASE_URL"' in body
+    from app.agents.leonardo.model_registry_views import native_key_envs
+    assert native_key_envs()[GLIMMER] == ("RUNPOD_GLIMMER_BASE_URL",)
 
 
 def test_glimmer_is_known_to_the_policy():
@@ -740,9 +743,8 @@ def test_nemotron_availability_is_keyed_on_the_base_url():
 
     from app.routers import api
 
-    src = inspect.getsource(api.available_models)
-    body = src.split("model_api_keys = {", 1)[1].split("}", 1)[0]
-    assert f'"{NEMOTRON}": "RUNPOD_NEMOTRON_BASE_URL"' in body
+    from app.agents.leonardo.model_registry_views import native_key_envs
+    assert native_key_envs()[NEMOTRON] == ("RUNPOD_NEMOTRON_BASE_URL",)
 
 
 def test_nemotron_is_known_to_the_policy():
@@ -896,11 +898,8 @@ def test_nemotron_fw_availability_accepts_either_fireworks_key():
 
     from app.routers import api
 
-    src = inspect.getsource(api.available_models)
-    body = src.split("model_api_keys = {", 1)[1].split("}", 1)[0]
-    assert (
-        f'"{NEMOTRON_FW}": ("FIREWORKS_API_KEY", "FIREWORKS_DEEPSEEK_API_KEY")' in body
-    )
+    from app.agents.leonardo.model_registry_views import native_key_envs
+    assert native_key_envs()[NEMOTRON_FW] == ("FIREWORKS_API_KEY", "FIREWORKS_DEEPSEEK_API_KEY")
 
 
 def test_nemotron_fw_routes_to_fireworks(nemotron_fw_env):
