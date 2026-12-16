@@ -32,6 +32,7 @@ from app.services.magic_link_service import (
     verify_magic_link_token,
 )
 from app.services.mothership_client import MothershipClient
+from app.services import session_replay
 from app.services.sso_origin import (
     brand_display_name,
     remember_sso_origin,
@@ -427,6 +428,7 @@ window.LLAMABOT_INSTANCE_LOCK = {json.dumps(instance_lock)};
         # LP-66: the model menu comes from the model registry, not from markup.
         from app.agents.leonardo.model_registry_views import inject_model_options
         html = inject_model_options(html)
+        html = session_replay.inject(html, user=session_replay.user_label(user))
         return HTMLResponse(content=html)
 
 
@@ -447,7 +449,7 @@ async def register_form():
 
     with open("register.html") as f:
         html = f.read()
-        return HTMLResponse(content=html)
+    return HTMLResponse(content=session_replay.inject(html))
 
 
 @router.post("/register")
@@ -582,6 +584,7 @@ async def login_get(
         # Inject the Unified Login CTA on mothership-managed instances; on
         # self-hosted boxes the placeholder is replaced with "" (stock form).
         html = html.replace(_SSO_CTA_PLACEHOLDER, _render_sso_login_cta(request))
+        html = session_replay.inject(html)
         response = HTMLResponse(content=html)
         # A mothership link into /login can carry ?sso_origin= too; remember it
         # so the CTA and any later bounce stay on that brand.
@@ -1766,6 +1769,7 @@ async def environment_page(current_user: User = Depends(get_current_user)):
     html = html.replace(
         "<script>", f"<script>window.LLAMABOT_IS_ADMIN = {flag};</script>\n<script>", 1
     )
+    html = session_replay.inject(html, user=session_replay.user_label(current_user))
     return HTMLResponse(content=html)
 
 
