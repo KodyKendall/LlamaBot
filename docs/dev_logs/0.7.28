@@ -1,0 +1,3 @@
+0.7.28:
+[x] - LP-68: Chat, login and settings pages load the session recorder.
+[x] - LP-68: Off on ZDR/institutional boxes or LLAMABOT_SESSION_REPLAY=false.
