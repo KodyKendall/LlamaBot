@@ -371,7 +371,7 @@
       "kind": "bedrock-converse",
       "label": "GPT-6 Luna (AWS Bedrock)",
       "short_label": "GPT-6 Luna AWS",
-      "model_id": "openai.gpt-6-luna",
+      "model_id": "us.openai.gpt-6-luna",
       "id_env": "BEDROCK_GPT_6_LUNA_MODEL_ID",
       "family": "openai",
       "request_fields": {},
@@ -381,13 +381,13 @@
         "pdf": false
       },
       "zdr": true,
-      "notes": "On-demand id, ACTIVE in us-west-2 on 2026-12-14. Bedrock lists TEXT+IMAGE input; images stay off until an image turn is proven through Converse. Never send document blocks (refused). Verified by request shape only from the dev box."
+      "notes": "US inference profile: the bare on-demand id is refused. Bedrock lists TEXT+IMAGE input; images stay off until an image turn is proven through Converse. Never send document blocks (refused). Verified by request shape only from the dev box."
     },
     "gpt-6.1-terra-bedrock": {
       "kind": "bedrock-converse",
       "label": "GPT-6.1 Terra (AWS Bedrock)",
       "short_label": "GPT-6.1 Terra AWS",
-      "model_id": "openai.gpt-6.1-terra",
+      "model_id": "us.openai.gpt-6.1-terra",
       "id_env": "BEDROCK_GPT_6_1_TERRA_MODEL_ID",
       "family": "openai",
       "request_fields": {},
@@ -397,7 +397,7 @@
         "pdf": false
       },
       "zdr": true,
-      "notes": "ACTIVE in us-west-2 on 2026-12-14. Text only until verified live. Verified by request shape only from the dev box."
+      "notes": "US inference profile: the bare on-demand id is refused. Text only until verified live. Verified by request shape only from the dev box."
     },
     "muse-spark-1.2-contributor": {
       "kind": "native",

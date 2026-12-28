@@ -235,7 +235,7 @@ def test_haiku_default_id_is_the_proven_us_profile():
 
 
 @pytest.mark.parametrize("name,model_id", [
-    (LUNA, "openai.gpt-6-luna"), (TERRA, "openai.gpt-6.1-terra"),
+    (LUNA, "us.openai.gpt-6-luna"), (TERRA, "us.openai.gpt-6.1-terra"),
     (OPUS, "us.anthropic.claude-opus-5-5"),
 ])
 def test_bedrock_model_ids(name, model_id):
@@ -244,8 +244,8 @@ def test_bedrock_model_ids(name, model_id):
 
 
 def test_model_id_override_env(monkeypatch):
-    monkeypatch.setenv("BEDROCK_GPT_6_LUNA_MODEL_ID", "us.openai.gpt-6-luna")
-    assert bedrock.model_id(LUNA) == "us.openai.gpt-6-luna"
+    monkeypatch.setenv("BEDROCK_GPT_6_LUNA_MODEL_ID", "openai.gpt-6-luna")
+    assert bedrock.model_id(LUNA) == "openai.gpt-6-luna"
 
 
 def test_id_env_must_be_a_bedrock_model_id_variable(monkeypatch, tmp_path):
@@ -368,7 +368,8 @@ def test_luna_through_get_llm_on_an_institutional_box(monkeypatch):
     monkeypatch.setattr(zdr, "zdr_state", lambda: state)
     llm = get_llm(LUNA)
     inner = getattr(llm, "bound", llm)
-    assert getattr(inner, "model_id", None) == "openai.gpt-6-luna"
+    assert getattr(inner, "model_id", None) == "us.openai.gpt-6-luna"
+    assert inner.disable_streaming is False, "a reply that is not streamed never shows in chat"
 
 
 def test_every_zdr_builtin_has_an_eval_record():

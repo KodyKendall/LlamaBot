@@ -1,0 +1,4 @@
+0.7.29:
+[x] - LP-73: Spreadsheets added by "Send image to AI" or drag and drop are uploaded, so Leo can read them. Send waits for the upload.
+[x] - LP-76: Leo is told why a file could not be read (password, damaged, reader error). The signup import takes .xlsm.
+[x] - LP-66: Bedrock replies stream, so they show in the chat. Luna and Terra use their US inference profile ids.

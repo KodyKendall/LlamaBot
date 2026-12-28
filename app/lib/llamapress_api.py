@@ -381,7 +381,16 @@ Returns:
 _STATUS_NOTES = {
     "empty": "The file has no extractable text (a scanned PDF or image-only document has no text layer).",
     "unsupported": "Text extraction isn't supported for this file type.",
-    "failed": "The file couldn't be parsed (it may be corrupt or password-protected).",
+    "failed": "The file couldn't be read. The cause is not known, so do not tell the user it is corrupt.",
+}
+
+#: Why extraction failed, from the gem (LP-76). An older gem sends no reason.
+_FAILED_NOTES = {
+    "password_protected": "The file is password-protected. Ask the user to remove the password and upload it again.",
+    "damaged": "The file is damaged or is not really this file type. Ask the user to open it, save a new copy and upload that.",
+    "timeout": "Reading the file took too long. It is not damaged. Read the part you need with a script.",
+    "missing_parser": "This app has no reader for this file type. The file itself is fine.",
+    "reader_error": "The reader hit something it does not support. The file may be fine: try opening it with a script.",
 }
 
 
@@ -400,7 +409,9 @@ def _format_upload(payload: dict, offset: int) -> str:
     status = payload.get("status", "?")
     total = payload.get("total_chars", 0) or 0
     lines = [f"{name} — status: {status}, {total} characters of text."]
-    if status in _STATUS_NOTES:
+    if status == "failed" and payload.get("reason") in _FAILED_NOTES:
+        lines.append(_FAILED_NOTES[payload["reason"]])
+    elif status in _STATUS_NOTES:
         lines.append(_STATUS_NOTES[status])
 
     if "matches" in payload:

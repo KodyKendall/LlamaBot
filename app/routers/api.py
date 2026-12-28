@@ -2942,8 +2942,8 @@ async def api_import_excel_from_s3(
 
     # Validate extension
     ext = pathlib.Path(filename).suffix.lower()
-    if ext not in {".xlsx", ".xls", ".csv"}:
-        raise HTTPException(status_code=400, detail=f"File type '{ext}' not allowed. Allowed: .xlsx, .xls, .csv")
+    if ext not in {".xlsx", ".xlsm", ".xls", ".csv"}:
+        raise HTTPException(status_code=400, detail=f"File type '{ext}' not allowed. Allowed: .xlsx, .xlsm, .xls, .csv")
 
     # Sanitize filename
     safe_filename = re.sub(r'[^\w\-.]', '_', filename)
