@@ -164,6 +164,9 @@ def build_client(model_name: str):
         region_name=region_name,
         max_tokens=16384,
         additional_model_request_fields=entry["request_fields"] or None,
+        # langchain-aws turns streaming off for models it does not know. The reply then
+        # arrives in one piece that the chat never draws.
+        disable_streaming=False,
     )
 
 

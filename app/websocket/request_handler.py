@@ -121,6 +121,7 @@ QUESTION_ALREADY_ANSWERED_MESSAGE = (
 # Attachment categories that require a vision model; gated by VISION_MODEL_ALLOWED.
 _VISION_CATEGORIES = ("images", "video")
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+_SPREADSHEET_EXTENSIONS = (".xlsx", ".xls", ".csv", ".xlsm", ".xlsb", ".xltx", ".xltm")
 
 async def _report_tool_messages(*, messages, mothership, thread_id: str, agent_depth: int) -> None:
     """Report ToolMessage observations to the mothership.
@@ -2458,6 +2459,7 @@ class RequestHandler:
         # Build multimodal content array
         content = []
         unsupported_files = []
+        unreceived_sheets = []
         vision_blocked_files = []
         unseen_images = 0       # images the model can't see (text-only model): FR-4 note
         zdr_blocked_images = 0  # images held back on a ZDR box for a non-ZDR model
@@ -2542,6 +2544,11 @@ class RequestHandler:
                     })
                 logger.info(f"Added file attachment: {filename} ({mime_type})")
             else:
+                # No model reads a spreadsheet as an attachment (LP-73).
+                if str(filename).lower().endswith(_SPREADSHEET_EXTENSIONS):
+                    unreceived_sheets.append(str(filename))
+                    logger.warning("Spreadsheet arrived as an attachment, not an upload: %s", filename)
+                    continue
                 # Model doesn't support this type - track for user notification
                 unsupported_files.append(f"{filename} ({mime_type})")
                 logger.warning(f"Model {llm_model} doesn't support {mime_type}, skipping: {filename}")
@@ -2556,6 +2563,12 @@ class RequestHandler:
 
         # Never drop an image silently (LP-44 FR-4).
         notes = []
+        if unreceived_sheets:
+            notes.append(
+                f"[Note: You did not receive {', '.join(unreceived_sheets)}. Spreadsheets cannot be read "
+                "as chat attachments with any model. Tell the user to reload the page, then add the file "
+                "with the paperclip and \"Upload file\".]"
+            )
         if unseen_images:
             notes.append(app_images.cannot_see_note(llm_model))
         if zdr_blocked_images:

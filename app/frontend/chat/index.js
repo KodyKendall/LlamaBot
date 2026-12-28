@@ -2004,6 +2004,16 @@ class ChatApp {
     const input = this.elements.messageInput;
     if (!input) return;
 
+    // A file is still uploading: hold the message until it arrives (LP-73). If the
+    // upload fails the user has been told, and the text stays in the box.
+    if (this.fileAttachmentManager?.hasPendingUploads?.()) {
+      if (this.sendWaitingForUpload) return;
+      this.sendWaitingForUpload = true;
+      const arrived = await this.fileAttachmentManager.waitForUploads()
+        .finally(() => { this.sendWaitingForUpload = false; });
+      if (!arrived) return;
+    }
+
     let message = input.value.trim();
     // What the user typed, before any quote/prompt/element decoration, so the
     // paywall card can re-send it on their ChatGPT plan.

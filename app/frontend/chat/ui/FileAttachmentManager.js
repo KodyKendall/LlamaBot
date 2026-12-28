@@ -16,10 +16,13 @@ const ALLOWED_TYPES = {
   'image/webp': { ext: 'webp', icon: 'fa-file-image' },
   'video/webm': { ext: 'webm', icon: 'fa-file-video' },
   'video/mp4': { ext: 'mp4', icon: 'fa-file-video' },
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { ext: 'xlsx', icon: 'fa-file-excel' },
-  'application/vnd.ms-excel': { ext: 'xls', icon: 'fa-file-excel' },
-  'text/csv': { ext: 'csv', icon: 'fa-file-csv' },
 };
+
+// No model reads a spreadsheet as an attachment, so these are always uploaded to
+// app/imports, where Leo opens them with his file tools (LP-73). Matched on the
+// name: browsers report an empty or wrong type for .csv.
+const SPREADSHEET_NAME = /\.(xlsx|xls|csv|xlsm|xlsb|xltx|xltm)$/i;
+const ACCEPTED_LIST = 'PDF, PNG, JPEG, GIF, WebP, WebM, MP4, Excel, CSV';
 
 export class FileAttachmentManager {
   constructor() {
@@ -36,6 +39,8 @@ export class FileAttachmentManager {
     // onImageBlocked fires once per selection so the UI can explain why.
     this.blockImages = false;
     this.onImageBlocked = null;
+    // Uploads still running. A message must not leave without its file.
+    this.pendingUploads = new Set();
   }
 
   /**
@@ -806,9 +811,45 @@ export class FileAttachmentManager {
   /**
    * Upload files to the Rails assets/imported folder via API
    * @param {FileList} fileList - Files to upload
+   * @returns {Promise<boolean>} - true when every file was uploaded
    */
-  async handleUploadToAssets(fileList) {
+  handleUploadToAssets(fileList) {
     const files = Array.from(fileList);
+    if (files.length === 0) return Promise.resolve(true);
+
+    const notice = this.showUploading(files);
+    const upload = this.uploadFiles(files).finally(() => {
+      this.pendingUploads.delete(upload);
+      notice?.remove();
+    });
+    this.pendingUploads.add(upload);
+    return upload;
+  }
+
+  hasPendingUploads() {
+    return this.pendingUploads.size > 0;
+  }
+
+  /** Resolves when nothing is uploading: true if every one of those files arrived. */
+  async waitForUploads() {
+    let allArrived = true;
+    while (this.pendingUploads.size > 0) {
+      const outcomes = await Promise.all(this.pendingUploads);
+      allArrived = allArrived && outcomes.every(Boolean);
+    }
+    return allArrived;
+  }
+
+  showUploading(files) {
+    const notification = document.createElement('div');
+    notification.className = 'upload-success-notification';
+    notification.setAttribute('role', 'status');
+    notification.textContent = `Uploading ${files.map(f => f.name).join(', ')}...`;
+    document.body.appendChild(notification);
+    return notification;
+  }
+
+  async uploadFiles(files) {
     const results = [];
 
     for (const file of files) {
@@ -850,6 +891,7 @@ export class FileAttachmentManager {
       this.renderPreview();
       this.showUploadSuccess(results);
     }
+    return results.length === files.length;
   }
 
   /**
@@ -858,6 +900,7 @@ export class FileAttachmentManager {
   showUploadSuccess(results) {
     const notification = document.createElement('div');
     notification.className = 'upload-success-notification';
+    notification.setAttribute('role', 'status');
     notification.innerHTML = `
       <i class="fa-solid fa-check-circle"></i>
       <span>Uploaded to assets: ${results.map(r => r.filename).join(', ')}</span>
@@ -960,19 +1003,22 @@ export class FileAttachmentManager {
    */
   async handleFileSelect(fileList) {
     const files = Array.from(fileList);
+    const sheets = [];
     let refusedImage = false;
 
     for (const file of files) {
+      const isSheet = SPREADSHEET_NAME.test(file.name || '');
+
       // Vision disabled by the operator: drop images before they attach.
-      if (this.blockImages && (file.type || '').startsWith('image/')) {
+      if (!isSheet && this.blockImages && (file.type || '').startsWith('image/')) {
         refusedImage = true;
         continue;
       }
 
       // Validate file type
-      if (!ALLOWED_TYPES[file.type]) {
+      if (!isSheet && !ALLOWED_TYPES[file.type]) {
         console.warn(`File type not allowed: ${file.type}`);
-        alert(`File type not supported: ${file.name}\nAllowed: PDF, PNG, JPEG, GIF, WebP, WebM, MP4`);
+        alert(`File type not supported: ${file.name}\nAllowed: ${ACCEPTED_LIST}`);
         continue;
       }
 
@@ -980,6 +1026,11 @@ export class FileAttachmentManager {
       if (file.size > MAX_FILE_SIZE_BYTES) {
         console.warn(`File too large: ${file.name} (${(file.size / 1024 / 1024).toFixed(1)}MB)`);
         alert(`File too large: ${file.name}\nMax size: ${MAX_FILE_SIZE_MB}MB`);
+        continue;
+      }
+
+      if (isSheet) {
+        sheets.push(file);
         continue;
       }
 
@@ -999,6 +1050,8 @@ export class FileAttachmentManager {
 
     // Clear the input so the same file can be selected again
     this.fileInput.value = '';
+
+    if (sheets.length > 0) await this.handleUploadToAssets(sheets);
 
     if (refusedImage && this.onImageBlocked) this.onImageBlocked();
 
